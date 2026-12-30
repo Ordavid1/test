@@ -3,7 +3,8 @@
 #   planner   may only read, for `terraform plan` on pull requests; any run in the repository can become it
 #   deployer  puts a new version of the app live; only the deploy workflow on the protected branch can become it
 #   applier   applies a reviewed infrastructure change; only the apply workflow on the protected branch can become
-#             it, and it can change something only while the owner has a change window open (see setup-access)
+#             it. Between change windows (see setup-access) it can read, and can write only Terraform's own state
+#             and lock under platform/, which it needs for locking
 #
 # Which identity a run may become is decided from the workflow file and branch that GitHub signs into the token
 # (`workflow_ref`), never from the token's subject. GitHub changed the subject's format for repositories created
@@ -146,9 +147,11 @@ resource "google_project_iam_member" "applier_bucket_access" {
   member  = google_service_account.applier.member
 }
 
-# Between changes the applier can read what the planner reads, so that it can plan, and nothing more. The right
-# to change anything comes from the access module, for a few hours at a time, when the owner opens a change
-# window with their own sign-in. This module never gives the applier a role that changes something.
+# Between changes the applier can read what the planner reads, so that it can plan. The one thing it can write
+# then is Terraform's own state and lock under platform/ in the state bucket, which it needs for locking; the
+# platform module grants that, not this one. The right to change anything else comes from the access module, for a
+# few hours at a time, when the owner opens a change window with their own sign-in. This module never gives the
+# applier a role that changes something.
 resource "google_project_iam_member" "applier" {
   for_each = toset(var.planner_project_roles)
 

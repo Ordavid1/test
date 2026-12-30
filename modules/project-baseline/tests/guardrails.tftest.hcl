@@ -40,3 +40,16 @@ run "refuses_to_keep_logs_for_less_than_a_month" {
   }
   expect_failures = [var.log_retention_days]
 }
+
+run "waiting_for_something_changes_only_the_order" {
+  command = plan
+  variables {
+    services              = ["compute.googleapis.com"]
+    enable_services_after = ["projects/example-project-il/policies/compute.skipDefaultNetworkCreation"]
+  }
+
+  assert {
+    condition     = jsonencode(keys(google_project_service.enabled)) == jsonencode(["compute.googleapis.com"])
+    error_message = "The same APIs are switched on."
+  }
+}

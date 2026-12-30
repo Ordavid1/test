@@ -13,6 +13,7 @@ the period the regulations ask for.
 | `home_regions` | no, default `["me-west1"]` | Regions that count as inside the home country. |
 | `name_prefix` | no, default `"tb"` |  |
 | `services` | no, has a default | APIs to switch on. |
+| `enable_services_after` | no, default `[]` | Anything that must exist before the APIs are switched on. Only the order matters; the values are not used. |
 | `log_retention_days` | no, default `730` | How long access logs are kept. The Israeli regulations ask for 24 months at the medium and high levels. Refuses unsafe values. |
 | `lock_log_bucket` | no, default `false` | Lock the log bucket so that retention cannot be shortened and the bucket cannot be deleted. This cannot be undone. |
 | `log_cmek` | no, default `false` | True puts the log bucket under the customer's key given in log_kms_key_id. |
@@ -38,6 +39,7 @@ Run with `terraform test` against a mocked provider, so no cloud account is need
 - `safe_defaults` (checks a configuration)
 - `refuses_a_region_outside_the_home_regions` (refuses a configuration)
 - `refuses_to_keep_logs_for_less_than_a_month` (refuses a configuration)
+- `waiting_for_something_changes_only_the_order` (checks a configuration)
 
 ## Not yet proven
 

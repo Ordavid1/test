@@ -35,7 +35,28 @@ The role to change access is limited to the roles this plan grants or removes (f
 - The repository is public for now (Or's decision, 30 December 2026). The server's code, its rules, its handbook and the owner's address stay out of it. The address reaches the pipeline through `owner.auto.tfvars`, kept in the Terraform state bucket.
 - Add `github_repository` and `github_repository_id` to `envs/test/terraform.tfvars`, adopt the custom role, apply. Use an `import` block and remove it afterwards: the `terraform import` command stops at `count` values it cannot work out.
 - First pull request: the planner reads everything it needs. First run on main: the applier, inside an open window.
-- Lock the main branch. Whoever can push to main can start the applier and the deployer.
+- Lock the main branch. Whoever can push to main can start the applier and the deployer. Done 30 December 2026: a pull request with four passing checks, no bypass for anyone.
+
+## Review of the first pull request (30 December 2026)
+Claude's review, in place of Codex, which stopped with an error. 14 points, all confirmed.
+
+| Point | Fix |
+|---|---|
+| The rate limit let normal traffic skip the web attack rules (front door, not on yet) | attack rules come first |
+| Organisation rules came after the Compute API on a new project | order fixed; the rule also has to be set above the project beforehand, because it takes minutes to work |
+| The plan check let through roles that amount to full control | newer basic roles, roles that act as others, and own roles with such permissions are refused |
+| No alert when someone may act as a service account (the real log showed 5 such grants) | the alert now matches every service's name for the call |
+| Main was not locked | locked |
+| The plan check refused the planned front door | allowed only behind the load balancer |
+| Re-running an old apply could bring old code back | every run takes the newest main |
+| Data could be placed in "global", or wherever Google chooses | refused for logs, secrets, search and chat data, and global load balancers |
+| The front door could fail on a new project, or when the domain changes | both fixed |
+| Deleting the log route or audit setting passed the check, and so did dropping a key from the state | refused |
+| The apply identity could write the whole state bucket at any time | it writes only under `platform/`, and reads the rest |
+| The dependency audit is green without checking anything | it says so now; it starts working with the first package file |
+| Not every file asked for the owner's review | every file does |
+
+Five of these change the Test project: two alerts, and three grants on the state bucket. They are applied by the setup identity before the merge, because a pipeline that changes its own right to write the state can lock itself out halfway.
 
 ## Found while building
 - Switching on the Compute API made Google add a `default` network that allows SSH and RDP from the whole internet. It was empty and was deleted on 30 December 2026. For Production and Security, the organisation rule `compute.skipDefaultNetworkCreation` (module `org-guardrails`) has to be on before that API is.

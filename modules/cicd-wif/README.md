@@ -5,7 +5,8 @@ run. There is no key file to leak, rotate or forget (hard rule HR-04). Three ide
   planner   may only read, for `terraform plan` on pull requests; any run in the repository can become it
   deployer  puts a new version of the app live; only the deploy workflow on the protected branch can become it
   applier   applies a reviewed infrastructure change; only the apply workflow on the protected branch can become
-            it, and it can change something only while the owner has a change window open (see setup-access)
+            it. Between change windows (see setup-access) it can read, and can write only Terraform's own state
+            and lock under platform/, which it needs for locking
 
 Which identity a run may become is decided from the workflow file and branch that GitHub signs into the token
 (`workflow_ref`), never from the token's subject. GitHub changed the subject's format for repositories created
@@ -62,7 +63,7 @@ Run with `terraform test` against a mocked provider, so no cloud account is need
 - `only_the_pipelines_own_events_can_sign_in` (checks a configuration)
 - `one_workflow_file_on_the_protected_branch_per_role` (checks a configuration)
 - `each_identity_is_bound_to_its_role_and_never_to_the_whole_pool` (checks a configuration)
-- `between_changes_the_apply_identity_can_only_read` (checks a configuration)
+- `this_module_gives_the_apply_identity_only_read_roles` (checks a configuration)
 - `refuses_a_repository_that_is_not_owner_slash_name` (refuses a configuration)
 - `refuses_to_make_the_pipeline_an_owner` (refuses a configuration)
 - `refuses_a_broad_read_role_for_pull_requests` (refuses a configuration)

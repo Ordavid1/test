@@ -61,6 +61,17 @@ variable "object_viewers" {
   default     = {}
 }
 
+variable "prefix_writers" {
+  description = "Identities that read and write only the files under a prefix, keyed by a short name."
+  type        = map(object({ member = string, prefix = string }))
+  default     = {}
+
+  validation {
+    condition     = alltrue([for writer in values(var.prefix_writers) : endswith(writer.prefix, "/")])
+    error_message = "A prefix ends with \"/\", so that it covers one folder and not every name that begins the same way."
+  }
+}
+
 variable "labels" {
   type    = map(string)
   default = {}

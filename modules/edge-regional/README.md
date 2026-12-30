@@ -2,7 +2,12 @@
 
 The public entry to the app: a regional load balancer in the home region. A regional load balancer, unlike the
 global one, opens the visitor's TLS connection on proxies inside the region, so client data is first decrypted
-in Israel and nowhere else. A web firewall and a per-address rate limit sit in front of the app.
+in Israel and nowhere else. A web firewall and a per-address rate limit sit in front of the app. The firewall
+applies only the first rule that matches, so the attack rules are numbered ahead of the rate limit.
+
+Changing `domain` makes a new DNS authorization and certificate, under new names, before the old ones are removed.
+The new certificate is issued only once the new records in `dns_records_to_add` are in place, so plan for HTTPS
+being unavailable until then.
 
 ## Inputs
 
@@ -42,6 +47,9 @@ Run with `terraform test` against a mocked provider, so no cloud account is need
 - `refuses_old_tls` (refuses a configuration)
 - `refuses_weak_ciphers` (refuses a configuration)
 - `refuses_a_region_outside_the_home_regions` (refuses a configuration)
+- `the_attack_rules_are_read_before_the_rate_limit` (checks a configuration)
+- `the_certificate_names_follow_the_domain` (checks a configuration)
+- `neither_entry_is_built_without_the_proxy_subnet` (refuses a configuration)
 
 ## Not yet proven
 

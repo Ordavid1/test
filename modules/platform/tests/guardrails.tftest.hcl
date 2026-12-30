@@ -125,7 +125,7 @@ run "defaults" {
     error_message = "The service is told both buckets."
   }
   assert {
-    condition     = length(module.tf_state.object_users) == 0 && length(module.tf_state.object_viewers) == 0
+    condition     = length(module.tf_state.object_users) == 0 && length(module.tf_state.object_viewers) == 0 && length(module.tf_state.prefix_writers) == 0
     error_message = "Nobody, the service included, is granted the Terraform state."
   }
   assert {
@@ -147,6 +147,10 @@ run "defaults" {
   assert {
     condition     = length(setintersection(module.baseline.enabled_services, ["sqladmin.googleapis.com", "firestore.googleapis.com", "dlp.googleapis.com", "aiplatform.googleapis.com"])) == 0
     error_message = "APIs this system does not use stay off."
+  }
+  assert {
+    condition     = length(google_project_service.org_policy) == 0 && contains(module.baseline.enabled_services, "orgpolicy.googleapis.com")
+    error_message = "With guardrails off, the baseline switches on every API, as before."
   }
 }
 
@@ -170,8 +174,12 @@ run "everything_on" {
     error_message = "Public means through the load balancer only."
   }
   assert {
-    condition     = module.tf_state.object_users["applier"] == "serviceAccount:tb-applier@example-project-il.iam.gserviceaccount.com" && module.tf_state.object_viewers["planner"] == "serviceAccount:tb-planner@example-project-il.iam.gserviceaccount.com"
-    error_message = "The pipeline, and not the service, reaches the Terraform state."
+    condition     = jsonencode(module.tf_state.object_viewers) == jsonencode({ planner = "serviceAccount:tb-planner@example-project-il.iam.gserviceaccount.com", applier = "serviceAccount:tb-applier@example-project-il.iam.gserviceaccount.com" })
+    error_message = "The pipeline, and not the service, reads the Terraform state."
+  }
+  assert {
+    condition     = length(module.tf_state.object_users) == 0 && jsonencode(module.tf_state.prefix_writers) == jsonencode({ applier = { member = "serviceAccount:tb-applier@example-project-il.iam.gserviceaccount.com", prefix = "platform/" } })
+    error_message = "Nothing may write the whole bucket; the applier writes under platform/ only, so not the owner's settings."
   }
   assert {
     condition     = { for who, grant in google_kms_crypto_key_iam_member.pipeline_reads_public_key : who => grant.role } == { planner = "roles/cloudkms.publicKeyViewer", applier = "roles/cloudkms.publicKeyViewer" }
@@ -180,6 +188,14 @@ run "everything_on" {
   assert {
     condition     = length(output.org_policies) > 0
     error_message = "Organisation policies are set."
+  }
+  assert {
+    condition     = google_project_service.org_policy[0].service == "orgpolicy.googleapis.com" && google_project_service.org_policy[0].disable_on_destroy == false
+    error_message = "The API the rules are set through is switched on by itself, ahead of the rules."
+  }
+  assert {
+    condition     = !contains(module.baseline.enabled_services, "orgpolicy.googleapis.com") && contains(module.baseline.enabled_services, "compute.googleapis.com")
+    error_message = "The other APIs, Compute among them, are left to the baseline, which waits for the rules."
   }
 }
 

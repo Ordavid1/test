@@ -34,3 +34,16 @@ run "sends_alerts_to_the_security_address" {
     error_message = "Alerts go to the address given."
   }
 }
+
+run "access_changes_are_seen_on_every_service" {
+  command = plan
+
+  assert {
+    condition     = google_monitoring_alert_policy.watch["access-changed"].conditions[0].condition_matched_log[0].filter == "protoPayload.methodName:\"SetIamPolicy\" AND protoPayload.serviceName!=\"cloudkms.googleapis.com\" AND (protoPayload.serviceData.policyDelta.bindingDeltas.action:* OR protoPayload.serviceName!=\"cloudresourcemanager.googleapis.com\")"
+    error_message = "Service accounts, Cloud Run and the registry are watched too, though not all of them say what changed."
+  }
+  assert {
+    condition     = startswith(google_monitoring_alert_policy.watch["owner-granted"].conditions[0].condition_matched_log[0].filter, "protoPayload.methodName:\"SetIamPolicy\"") && alltrue([for role in ["owner", "editor", "admin", "writer"] : strcontains(google_monitoring_alert_policy.watch["owner-granted"].conditions[0].condition_matched_log[0].filter, "\"roles/${role}\"")])
+    error_message = "Every basic role raises the alert."
+  }
+}

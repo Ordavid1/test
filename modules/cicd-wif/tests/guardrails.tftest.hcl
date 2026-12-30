@@ -117,7 +117,7 @@ run "each_identity_is_bound_to_its_role_and_never_to_the_whole_pool" {
   }
 }
 
-run "between_changes_the_apply_identity_can_only_read" {
+run "this_module_gives_the_apply_identity_only_read_roles" {
   command = plan
 
   assert {

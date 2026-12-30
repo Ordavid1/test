@@ -6,6 +6,11 @@ administrator and including this automation, so a later mistake fails instead of
 They are set at project level on purpose: the automation needs no rights over the whole organisation, and
 removing the product is one `terraform destroy` away.
 
+A new organisation rule can take several minutes to take effect. The platform sets these rules before it switches
+on the other APIs, but on a brand-new project that may still be too soon: also set
+`compute.skipDefaultNetworkCreation` on the folder or organisation beforehand, so that enabling Compute never makes
+an open `default` network.
+
 ## Inputs
 
 | Name | Needed | What it is |

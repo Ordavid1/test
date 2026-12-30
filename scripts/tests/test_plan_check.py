@@ -70,10 +70,64 @@ class Roles(unittest.TestCase):
         self.assertEqual(self.grant("roles/resourcemanager.projectIamAdmin"), ["admin-role"])
         self.assertEqual(self.grant("roles/iam.securityAdmin", "google_project_iam_binding"), ["admin-role"])
 
+    def test_newer_basic_roles_are_refused(self):
+        for role in ("roles/admin", "roles/writer"):
+            self.assertEqual(self.grant(role), ["basic-role"])
+            self.assertEqual(self.grant(role, "google_storage_bucket_iam_member"), ["basic-role"])
+
+    def test_roles_that_amount_to_control_are_refused_widely(self):
+        names = ("iam.serviceAccountTokenCreator", "iam.serviceAccountUser", "iam.serviceAccountOpenIdTokenCreator",
+                 "iam.workloadIdentityUser", "iam.serviceAccountAdmin", "iam.serviceAccountKeyAdmin",
+                 "iam.workloadIdentityPoolAdmin", "iam.organizationRoleAdmin", "iam.roleAdmin",
+                 "resourcemanager.organizationAdmin", "resourcemanager.folderAdmin")
+        for name in names:
+            for kind in ("google_project_iam_member", "google_folder_iam_binding",
+                         "google_organization_iam_member"):
+                self.assertEqual(self.grant(f"roles/{name}", kind), ["admin-role"], name)
+        policy = json.dumps({"bindings": [{"role": "roles/iam.serviceAccountUser", "members": [MEMBER]}]})
+        self.assertEqual(rules(plan(resource("google_project_iam_policy", {"policy_data": policy}))), ["admin-role"])
+
+    def test_the_same_roles_on_one_resource_are_allowed(self):
+        for role in ("roles/iam.serviceAccountUser", "roles/iam.workloadIdentityUser",
+                     "roles/iam.serviceAccountTokenCreator"):
+            self.assertEqual(self.grant(role, "google_service_account_iam_member"), [])
+        self.assertEqual(self.grant("roles/iam.roleViewer"), [])
+        self.assertEqual(self.grant("roles/iam.serviceAccountViewer"), [])
+
+    def test_custom_roles(self):
+        def made(permission, kind="google_project_iam_custom_role"):
+            return rules(plan(resource(kind, {"permissions": ["storage.objects.get", permission]})))
+
+        for permission in ("resourcemanager.projects.setIamPolicy", "storage.buckets.setIamPolicy",
+                           "iam.serviceAccounts.actAs", "iam.serviceAccounts.getAccessToken",
+                           "iam.serviceAccounts.getOpenIdToken", "iam.serviceAccounts.signBlob",
+                           "iam.serviceAccounts.signJwt", "iam.serviceAccounts.implicitDelegation",
+                           "iam.serviceAccountKeys.create", "iam.roles.update"):
+            self.assertEqual(made(permission), ["admin-role"], permission)
+            self.assertEqual(made(permission, "google_organization_iam_custom_role"), ["admin-role"], permission)
+        self.assertEqual(made("storage.buckets.getIamPolicy"), [])
+
     def test_allowed(self):
         self.assertEqual(self.grant("roles/logging.logWriter"), [])
         self.assertEqual(self.grant("roles/iam.securityAdmin", "google_storage_bucket_iam_member"), [])
         self.assertEqual(self.grant("roles/owner", "google_project_iam_member_remove"), [])
+
+
+class BehindTheLoadBalancer(unittest.TestCase):
+    door = {"invoker_iam_disabled": True, "ingress": "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER",
+            "default_uri_disabled": True, "location": "me-west1"}
+
+    def found(self, kind="google_cloud_run_v2_service", **changes):
+        return rules(plan(resource(kind, dict(self.door, **changes))))
+
+    def test_refused(self):
+        for changes in ({"ingress": "INGRESS_TRAFFIC_ALL"}, {"ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY"},
+                        {"ingress": None}, {"default_uri_disabled": False}, {"default_uri_disabled": None}):
+            self.assertEqual(self.found(**changes), ["public-access"], changes)
+        self.assertEqual(self.found("google_x"), ["public-access"])
+
+    def test_allowed(self):
+        self.assertEqual(self.found(), [])
 
 
 class Unknown(unittest.TestCase):
@@ -97,6 +151,16 @@ class Unknown(unittest.TestCase):
             {"address": "google_project_iam_member.x",
              "expressions": {"member": {"references": ["each.value"]}}}]}}}
         self.assertEqual(rules(document), [])
+
+    def test_custom_role_permissions(self):
+        for kind in ("google_project_iam_custom_role", "google_organization_iam_custom_role"):
+            for after, unknown in (({}, True), ({"permissions": ["storage.objects.get", None]}, [False, True])):
+                document = plan(resource(kind, after, unknown={"permissions": unknown}))
+                self.assertEqual(rules(document), ["unknown-grant"], kind)
+                document = plan(resource(kind, after, unknown={"permissions": unknown}), expressions={
+                    f"{kind}.x": {"permissions": {"references": ["var.permissions"]}}})
+                self.assertEqual(rules(document), [], kind)
+                self.assertEqual(rules(document, "WARN"), ["unknown-until-apply"], kind)
 
     def test_unknown_elsewhere_does_not_matter(self):
         document = plan(resource("google_service_account", {}, unknown={"member": True}))
@@ -133,6 +197,60 @@ class Regions(unittest.TestCase):
             resource("google_x", {"location": "us"}, actions=("update",), before={"location": "us"}, name="old"))
         self.assertEqual(rules(document), [])
 
+    def test_location_id_is_read(self):
+        kind = "google_firestore_database"
+        self.assertEqual(rules(plan(resource(kind, {"location_id": "nam5"}))), ["region"])
+        for place in ("me-west1", "me-west1-a"):
+            self.assertEqual(rules(plan(resource(kind, {"location_id": place}))), [], place)
+
+    def test_global_stores_are_refused(self):
+        for kind in ("google_logging_project_bucket_config", "google_logging_folder_bucket_config",
+                     "google_logging_organization_bucket_config", "google_logging_billing_account_bucket_config",
+                     "google_discovery_engine_data_store", "google_dialogflow_cx_agent"):
+            self.assertEqual(rules(plan(resource(kind, {"location": "global"}))), ["region"], kind)
+            self.assertEqual(rules(plan(resource(kind, {"location": "me-west1"}))), [], kind)
+
+    def test_global_by_nature_is_allowed(self):
+        document = plan(
+            resource("google_iam_workload_identity_pool", {"location": "global"}),
+            resource("google_certificate_manager_certificate", {"location": "global"}),
+            resource("google_compute_forwarding_rule", {"region": "me-west1",
+                                                        "load_balancing_scheme": "EXTERNAL_MANAGED"}))
+        self.assertEqual(rules(document), [])
+
+    def test_secrets(self):
+        def secret(replication):
+            return rules(plan(resource("google_secret_manager_secret", {"replication": replication})))
+
+        def named(*places):
+            return [{"auto": [], "user_managed": [{"replicas": [{"location": p} for p in places]}]}]
+
+        for replication in ([{"auto": [{}], "user_managed": []}], [{"auto": [], "user_managed": []}],
+                            [{"user_managed": [{"replicas": []}]}], [], named("me-west1", "us-east1")):
+            self.assertEqual(secret(replication), ["region"], replication)
+        self.assertEqual(secret(named("me-west1")), [])
+
+    def test_global_load_balancer(self):
+        rule, address = "google_compute_global_forwarding_rule", "google_compute_global_address"
+        for kind, after in ((rule, {"load_balancing_scheme": "EXTERNAL"}),
+                            (rule, {"load_balancing_scheme": "EXTERNAL_MANAGED"}), (rule, {}),
+                            (address, {"address_type": "EXTERNAL"}), (address, {})):
+            self.assertEqual(rules(plan(resource(kind, after))), ["region"], (kind, after))
+        for kind, after in ((rule, {"load_balancing_scheme": "", "target": "all-apis"}),
+                            (rule, {"load_balancing_scheme": "", "target": "vpc-sc"}),
+                            (rule, {"load_balancing_scheme": "INTERNAL_MANAGED"}),
+                            (address, {"address_type": "INTERNAL"})):
+            self.assertEqual(rules(plan(resource(kind, after))), [], (kind, after))
+
+    def test_global_is_refused_on_change_only_for_the_worse(self):
+        kind = "google_compute_global_address"
+        outside, inside = {"address_type": "EXTERNAL"}, {"address_type": "INTERNAL"}
+        worse = resource(kind, outside, actions=("update",), before=inside)
+        same = resource(kind, outside, actions=("update",), before=outside)
+        kept = resource(kind, outside, actions=("no-op",), before=outside)
+        self.assertEqual(rules(plan(worse)), ["region"])
+        self.assertEqual(rules(plan(same)) + rules(plan(kept)), [])
+
     def test_other_regions_can_be_given(self):
         self.assertEqual(rules(plan(resource("google_x", {"region": "europe-west1"})), regions=["europe-west1"]), [])
 
@@ -150,7 +268,10 @@ class Buckets(unittest.TestCase):
 class Destroy(unittest.TestCase):
     kinds = ("google_kms_crypto_key", "google_kms_key_ring", "google_storage_bucket",
              "google_logging_project_bucket_config", "google_iam_workload_identity_pool",
-             "google_iam_workload_identity_pool_provider", "google_service_account")
+             "google_iam_workload_identity_pool_provider", "google_service_account",
+             "google_logging_project_sink", "google_logging_folder_sink", "google_logging_organization_sink",
+             "google_logging_billing_account_sink", "google_project_iam_audit_config",
+             "google_folder_iam_audit_config", "google_organization_iam_audit_config")
 
     def test_refused(self):
         for kind in self.kinds:
@@ -162,6 +283,24 @@ class Destroy(unittest.TestCase):
         document = plan(resource("google_storage_bucket", None, actions=("delete",)))
         self.assertEqual(rules(document, allow_destroy=["google_storage_bucket.x"]), [])
         self.assertEqual(rules(plan(resource("google_project_service", None, actions=("delete",)))), [])
+
+
+    def test_forgetting_is_like_deleting(self):
+        for actions in (("forget",), ("create", "forget")):
+            document = plan(resource("google_logging_project_sink", None, actions=actions))
+            self.assertEqual(rules(document), ["kept-resource"])
+            self.assertEqual(rules(document, allow_destroy=["google_logging_project_sink.x"]), [])
+        self.assertEqual(rules(plan(resource("google_project_service", None, actions=("forget",)))), [])
+
+    def test_a_new_resource_that_replaces_a_forgotten_one_is_still_checked(self):
+        document = plan(resource("google_x", {"location": "us"}, actions=("create", "forget")))
+        self.assertEqual(rules(document), ["region"])
+
+    def test_summary_counts_forgotten_only_when_there_are_any(self):
+        head = plan_check.summary(plan(resource("google_x", None, actions=("forget",))))
+        self.assertIn("1 to forget", head[0])
+        self.assertEqual(head[1], "  forget google_x.x")
+        self.assertNotIn("forget", plan_check.summary(plan(resource("google_x", {})))[0])
 
 
 class Output(unittest.TestCase):

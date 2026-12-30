@@ -9,6 +9,19 @@ locals {
   planner_member  = one(module.cicd[*].planner_member)
   deployer_member = one(module.cicd[*].deployer_member)
   applier_member  = one(module.cicd[*].applier_member)
+
+  # With guardrails on, this one API is switched on ahead of the others (see below), not by the baseline.
+  policy_api = "orgpolicy.googleapis.com"
+}
+
+# Organisation rules act only on what is made after them, and enabling Compute makes an open "default" network. So
+# the API the rules are set through comes first, then the rules, then every other API.
+resource "google_project_service" "org_policy" {
+  count = var.guardrails_enabled ? 1 : 0
+
+  project            = var.project_id
+  service            = local.policy_api
+  disable_on_destroy = false
 }
 
 module "baseline" {
@@ -18,7 +31,8 @@ module "baseline" {
   project_number         = var.project_number
   region                 = var.region
   name_prefix            = var.name_prefix
-  services               = var.services
+  services               = var.guardrails_enabled ? tolist(setsubtract(var.services, [local.policy_api])) : var.services
+  enable_services_after  = flatten(module.guardrails[*].policy_names)
   log_retention_days     = var.log_retention_days
   log_cmek               = true
   log_kms_key_id         = module.kms.key_ids["logs"]
@@ -41,10 +55,13 @@ module "guardrails" {
   source = "../org-guardrails"
   count  = var.guardrails_enabled ? 1 : 0
 
-  project_id         = module.baseline.project_id
+  # Not module.baseline.project_id: that waits for every API, and the baseline waits for these rules.
+  project_id         = var.project_id
   allowed_locations  = ["in:me-west1-locations"]
   denied_endpoints   = local.denied_endpoints
   approved_ai_models = []
+
+  depends_on = [google_project_service.org_policy]
 }
 
 module "network" {
@@ -88,7 +105,9 @@ resource "google_kms_crypto_key_iam_member" "pipeline_reads_public_key" {
   member        = each.value
 }
 
-# Terraform's own state. The service has no access; only the pipeline identities do, once there is a pipeline.
+# Terraform's own state, and the owner's settings. The service has no access; only the pipeline identities do, once
+# there is a pipeline. Both may read the bucket. Without a change window the applier can write only Terraform's own
+# state and lock under platform/, which it needs for locking.
 module "tf_state" {
   source = "../storage-bucket"
 
@@ -96,8 +115,9 @@ module "tf_state" {
   region         = var.region
   name           = "${var.project_id}-tf-state"
   kms_key_id     = module.kms.key_ids["storage"]
-  object_viewers = local.cicd_enabled ? { planner = local.planner_member } : {}
-  object_users   = local.cicd_enabled ? { applier = local.applier_member } : {}
+  object_viewers = local.cicd_enabled ? { planner = local.planner_member, applier = local.applier_member } : {}
+  # The prefix is the one the workflows give the backend (-backend-config="prefix=platform").
+  prefix_writers = local.cicd_enabled ? { applier = { member = local.applier_member, prefix = "platform/" } } : {}
 }
 
 module "brain" {

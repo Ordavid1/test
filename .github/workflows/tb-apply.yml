@@ -1,16 +1,18 @@
 # Applies a reviewed infrastructure change, without any stored cloud key. It runs when a change to the Terraform
 # reaches the protected branch, which means it was reviewed in a pull request and its plan passed the check there.
 #
-# The job signs in as the apply identity. Between changes that identity can only read. It can change something
-# only while the owner has a change window open, which the owner does with their own sign-in and which closes by
-# itself after a few hours. So:
+# The job signs in as the apply identity. Between changes that identity can read, and can write only Terraform's
+# own state and lock under platform/ in the state bucket, which it needs for locking. It can change the
+# infrastructure only while the owner has a change window open, which the owner does with their own sign-in and
+# which closes by itself after a few hours. So:
 #
 #   1. The change is planned again here, against what really exists now.
 #   2. That plan is checked against the hard rules.
 #   3. Only then is that same plan file applied. Nothing is planned a second time in between.
 #
 # With no window open the apply is refused by Google. After opening the window, run this workflow again from the
-# Actions tab.
+# Actions tab. Every run, a re-run of an old one included, takes the newest commit of the protected branch, so that
+# a re-run cannot put older code back.
 #
 # Google accepts the sign-in only from this file as it is on the protected branch. A copy of this file in a
 # pull request or on another branch gets the read-only identity and cannot apply anything.
@@ -48,9 +50,13 @@ jobs:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "0"
     steps:
+      # The branch, not the commit that started the run: see the top of this file.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.ref }}
           persist-credentials: false
+      - name: Say which commit is being applied
+        run: echo "Commit used $(git rev-parse HEAD)" | tee -a "${GITHUB_STEP_SUMMARY}"
       # Only lines of this exact shape are taken, so the file cannot set anything else in the job.
       - name: Read the pipeline settings
         run: grep -E '^TB_[A-Z_]+=[A-Za-z0-9@./_:-]+$' envs/test/pipeline.env >> "${GITHUB_ENV}"

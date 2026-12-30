@@ -2,15 +2,19 @@
 # encryption keys, the organisation rules and the firewall. The Israeli regulations ask for a documented review of
 # the access log (Reg. 10); these alerts turn the review of the riskiest events from a monthly chore into a message.
 
+# A grant is logged as SetIamPolicy under a different method name by each service, so the name is matched in part
+# (":" ignores case). Only some services also say what changed (bindingDeltas). On the project, a call that says
+# nothing about bindings changes audit logging or nothing at all; elsewhere the call itself is what is watched.
+# Keys have their own alert.
 locals {
   alerts = merge({
     access-changed = {
       title  = "Access rights were changed"
-      filter = "protoPayload.methodName=\"SetIamPolicy\" AND protoPayload.serviceData.policyDelta.bindingDeltas.action:*"
+      filter = "protoPayload.methodName:\"SetIamPolicy\" AND protoPayload.serviceName!=\"cloudkms.googleapis.com\" AND (protoPayload.serviceData.policyDelta.bindingDeltas.action:* OR protoPayload.serviceName!=\"cloudresourcemanager.googleapis.com\")"
     }
     owner-granted = {
-      title  = "Someone was made an owner or editor of the project"
-      filter = "protoPayload.methodName=\"SetIamPolicy\" AND protoPayload.serviceData.policyDelta.bindingDeltas.action=\"ADD\" AND protoPayload.serviceData.policyDelta.bindingDeltas.role=(\"roles/owner\" OR \"roles/editor\")"
+      title  = "A basic role (owner, admin, editor or writer) was granted"
+      filter = "protoPayload.methodName:\"SetIamPolicy\" AND protoPayload.serviceData.policyDelta.bindingDeltas.action=\"ADD\" AND protoPayload.serviceData.policyDelta.bindingDeltas.role=(\"roles/owner\" OR \"roles/editor\" OR \"roles/admin\" OR \"roles/writer\")"
     }
     logging-changed = {
       title  = "Logging was changed or switched off"

@@ -19,3 +19,8 @@ output "object_viewers" {
   description = "Who may only read files, by short name."
   value       = { for name, grant in google_storage_bucket_iam_member.viewer : name => grant.member }
 }
+
+output "prefix_writers" {
+  description = "Who may read and write files under a prefix only, by short name."
+  value       = { for name, grant in google_storage_bucket_iam_member.prefix_writer : name => { member = grant.member, prefix = var.prefix_writers[name].prefix } }
+}

@@ -17,6 +17,7 @@ and cannot be granted by accident; old versions and deleted files stay recoverab
 | `retention_days` | no, default `null` | Minimum time a file must be kept before it can be deleted. Null for none. |
 | `object_users` | no, default `{}` | Identities that read and write files, keyed by a short name. |
 | `object_viewers` | no, default `{}` | Identities that only read files, keyed by a short name. |
+| `prefix_writers` | no, default `{}` | Identities that read and write only the files under a prefix (`{ member, prefix }`, the prefix ending in `/`), keyed by a short name. The grant carries an IAM condition; listing files needs `object_viewers` as well. |
 | `labels` | no, default `{}` |  |
 
 ## Outputs
@@ -24,6 +25,9 @@ and cannot be granted by accident; old versions and deleted files stay recoverab
 - `name`
 - `url`
 - `location`
+- `object_users`: Who may read and write files, by short name.
+- `object_viewers`: Who may only read files, by short name.
+- `prefix_writers`: Who may read and write files under a prefix only, by short name.
 
 ## What it creates
 
@@ -36,6 +40,9 @@ Run with `terraform test` against a mocked provider, so no cloud account is need
 - `private_versioned_and_encrypted` (checks a configuration)
 - `refuses_a_region_outside_the_home_regions` (refuses a configuration)
 - `refuses_to_share_with_everyone` (refuses a configuration)
+- `a_prefix_writer_is_held_to_its_prefix` (checks a configuration)
+- `refuses_a_prefix_that_is_not_a_folder` (refuses a configuration)
+- `refuses_to_let_everyone_write_under_a_prefix` (refuses a configuration)
 
 ## Not yet proven
 

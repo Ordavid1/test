@@ -25,16 +25,38 @@ DENYING_TYPES = ("google_iam_deny_policy", "google_org_policy_policy")
 
 IAM_TYPE = re.compile(r"_iam_(member|binding|policy)$")
 WIDE_IAM_TYPE = re.compile(r"^google_(project|folder|organization)_iam_(member|binding|policy)$")
-BASIC_ROLES = ("roles/owner", "roles/editor")
+# Owner and editor, and Google's newer names for the same breadth.
+BASIC_ROLES = ("roles/owner", "roles/editor", "roles/admin", "roles/writer")
+# Across a whole project or more, these let the holder act as another identity or change who has access, which
+# amounts to full control. On one service account or one resource they are ordinary grants.
 ADMIN_ROLE = re.compile(r"(iamadmin|securityadmin)$", re.IGNORECASE)
+CONTROL_ROLES = frozenset(role.lower() for role in (
+    "roles/iam.serviceAccountTokenCreator", "roles/iam.serviceAccountUser",
+    "roles/iam.serviceAccountOpenIdTokenCreator", "roles/iam.workloadIdentityUser",
+    "roles/iam.serviceAccountAdmin", "roles/iam.serviceAccountKeyAdmin", "roles/iam.workloadIdentityPoolAdmin",
+    "roles/iam.organizationRoleAdmin", "roles/iam.roleAdmin", "roles/resourcemanager.organizationAdmin",
+    "roles/resourcemanager.folderAdmin"))
+# The same powers, picked one by one into a role of the project's own. Any setIamPolicy counts too.
+CUSTOM_ROLE_TYPE = re.compile(r"^google_(project|organization)_iam_custom_role$")
+CONTROL_PERMISSIONS = frozenset((
+    "iam.serviceAccounts.actAs", "iam.serviceAccounts.getAccessToken", "iam.serviceAccounts.getOpenIdToken",
+    "iam.serviceAccounts.signBlob", "iam.serviceAccounts.signJwt", "iam.serviceAccounts.implicitDelegation",
+    "iam.serviceAccountKeys.create", "iam.roles.update"))
 
 KEY_TYPES = ("google_service_account_key", "google_storage_hmac_key")
-# Losing one of these loses data, evidence or a sign-in that cannot be made again as it was.
+# Losing one of these loses data, evidence or a sign-in that cannot be made again as it was. Without its log
+# routing or audit settings, what happens in the meantime is never recorded.
 KEPT_TYPES = re.compile(
     r"^google_(kms_crypto_key|kms_key_ring|storage_bucket|logging_(project|folder|organization|billing_account)"
-    r"_bucket_config|iam_workload_identity_pool|iam_workload_identity_pool_provider|service_account)$")
+    r"_(bucket_config|sink)|(project|folder|organization)_iam_audit_config|iam_workload_identity_pool"
+    r"|iam_workload_identity_pool_provider|service_account)$")
 
-LOCATION_KEYS = ("location", "region", "locations", "zone")
+LOCATION_KEYS = ("location", "location_id", "region", "locations", "zone")
+# What these hold stays where their location says, so "global" is a choice there and not a default: keys, logs,
+# and the documents and conversations behind search and chat agents.
+STORES_DATA = re.compile(
+    r"^google_(kms_key_ring|logging_(project|folder|organization|billing_account)_bucket_config"
+    r"|discovery_engine_(data_store|search_engine|chat_engine)|dialogflow_cx_agent)$")
 KEY_RING_PATH = re.compile(r"/locations/([^/]+)/keyRings/")
 _INDEX = re.compile(r'\[(?:"(?:[^"\\]|\\.)*"|\d+)\]')
 
@@ -91,8 +113,7 @@ def region_allowed(value: str, regions, global_ok: bool) -> bool:
 
 def locations_of(resource_type: str, after: dict, regions) -> list:
     """The places a resource names that are not allowed. Sorted, so that two states can be compared."""
-    # A key ring's location decides where its keys live, so "global" is a choice there and not a default.
-    global_ok = resource_type != "google_kms_key_ring"
+    global_ok = not STORES_DATA.match(resource_type)
     outside = []
     for key, text in walk(after):
         ring = KEY_RING_PATH.search(text)
@@ -101,6 +122,23 @@ def locations_of(resource_type: str, after: dict, regions) -> list:
         elif key in LOCATION_KEYS and text and not region_allowed(text, regions, global_ok):
             outside.append(text.lower())
     return sorted(outside)
+
+
+def global_by_nature(resource_type: str, after: dict) -> bool:
+    """True when a resource leaves the allowed regions without naming any place at all."""
+    if resource_type == "google_secret_manager_secret":
+        # Automatic replication lets Google choose where the copies go. Only named replicas can be checked.
+        replication = after.get("replication") or []
+        return (any(block.get("auto") or block.get("automatic") for block in replication)
+                or not any(managed.get("replicas")
+                           for block in replication for managed in block.get("user_managed") or []))
+    if resource_type == "google_compute_global_forwarding_rule":
+        # Unset means EXTERNAL. An empty scheme is the private path to Google's own APIs, which stays allowed.
+        scheme = after.get("load_balancing_scheme")
+        return scheme is None or scheme.startswith("EXTERNAL")
+    if resource_type == "google_compute_global_address":
+        return after.get("address_type") in (None, "", "EXTERNAL")
+    return False
 
 
 def check(plan: dict, regions=DEFAULT_REGIONS, allow_destroy=()) -> list:
@@ -127,9 +165,11 @@ def check(plan: dict, regions=DEFAULT_REGIONS, allow_destroy=()) -> list:
         actions = change.get("actions", [])
         before, after = change.get("before") or {}, change.get("after") or {}
 
-        if "delete" in actions and KEPT_TYPES.match(kind) and address not in allow_destroy:
-            add("FAIL", address, "kept-resource", "is deleted or replaced; needs --allow-destroy with this address")
-        if actions == ["delete"] or "forget" in actions:
+        # Forgetting leaves it running but unwatched: it drops out of Terraform's state and no later plan sees it.
+        if ("delete" in actions or "forget" in actions) and KEPT_TYPES.match(kind) and address not in allow_destroy:
+            add("FAIL", address, "kept-resource",
+                "is deleted, replaced or forgotten; needs --allow-destroy with this address")
+        if actions in (["delete"], ["forget"]):
             continue
         written_now = "create" in actions or "update" in actions
 
@@ -143,21 +183,35 @@ def check(plan: dict, regions=DEFAULT_REGIONS, allow_destroy=()) -> list:
                     add("FAIL", address, "public-access", "grants access to everyone on the internet")
                 if key == "role" or IAM_TYPE.search(kind):
                     if lowered in BASIC_ROLES:
-                        add("FAIL", address, "basic-role", "grants the owner or editor role")
-                if key == "role" and WIDE_IAM_TYPE.match(kind) and ADMIN_ROLE.search(text):
-                    add("FAIL", address, "admin-role", "grants a role that can change who has access, project wide")
-            if after.get("invoker_iam_disabled") is True:
+                        add("FAIL", address, "basic-role", "grants a basic role (owner, editor, admin or writer)")
+                if (key == "role" and WIDE_IAM_TYPE.match(kind)
+                        and (lowered in CONTROL_ROLES or ADMIN_ROLE.search(text))):
+                    add("FAIL", address, "admin-role",
+                        "grants, project wide or wider, a role that can act as others or change who has access")
+            # A public site is let through only when the load balancer, with its firewall, is the one way in.
+            behind_balancer = (kind == "google_cloud_run_v2_service"
+                               and after.get("ingress") == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"
+                               and after.get("default_uri_disabled") is True)
+            if after.get("invoker_iam_disabled") is True and not behind_balancer:
                 add("FAIL", address, "public-access", "lets anyone call the service without signing in")
+            if CUSTOM_ROLE_TYPE.match(kind) and any(
+                    # A permission the apply fills in is null here; the unknown check below deals with it.
+                    isinstance(name, str) and (name.endswith(".setIamPolicy") or name in CONTROL_PERMISSIONS)
+                    for name in after.get("permissions") or []):
+                add("FAIL", address, "admin-role", "defines a role that can act as others or change who has access")
 
         if not written_now:
             continue
 
-        if IAM_TYPE.search(kind):
+        # What a grant gives and to whom, or what a role of the project's own can do.
+        deciding = (("member", "members", "role", "policy_data") if IAM_TYPE.search(kind)
+                    else ("permissions",) if CUSTOM_ROLE_TYPE.match(kind) else ())
+        if deciding:
             unknown = change.get("after_unknown") or {}
             plain = resource.get("module_address", "")
             plain = _INDEX.sub("", plain + "." if plain else "") + f"{kind}.{resource.get('name', '')}"
             expressions = written.get(plain, {}).get("expressions", {})
-            for attribute in ("member", "members", "role", "policy_data"):
+            for attribute in deciding:
                 if not is_unknown(unknown.get(attribute)):
                     continue
                 if has_reference(expressions.get(attribute)):
@@ -172,6 +226,8 @@ def check(plan: dict, regions=DEFAULT_REGIONS, allow_destroy=()) -> list:
         outside = locations_of(kind, after, regions)
         if outside and ("create" in actions or outside != locations_of(kind, before, regions)):
             add("FAIL", address, "region", "is placed outside the allowed regions")
+        if global_by_nature(kind, after) and ("create" in actions or not global_by_nature(kind, before)):
+            add("FAIL", address, "region", "is global, or placed wherever Google chooses")
 
         if kind == "google_storage_bucket":
             if after.get("public_access_prevention") != "enforced":
@@ -185,13 +241,17 @@ def check(plan: dict, regions=DEFAULT_REGIONS, allow_destroy=()) -> list:
 def summary(plan: dict) -> list:
     """What would change, by address only."""
     names = {("create",): "create", ("update",): "update", ("delete",): "delete",
-             ("delete", "create"): "replace", ("create", "delete"): "replace", ("forget",): "forget"}
+             ("delete", "create"): "replace", ("create", "delete"): "replace", ("forget",): "forget",
+             ("create", "forget"): "forget"}
     changed = []
     for resource in plan.get("resource_changes", []):
         verb = names.get(tuple(resource["change"].get("actions", [])))
         if verb and resource.get("mode", "managed") == "managed":
             changed.append((verb, resource["address"]))
     counts = {verb: sum(1 for v, _ in changed if v == verb) for verb in ("create", "update", "replace", "delete")}
+    forgotten = sum(1 for v, _ in changed if v == "forget")
+    if forgotten:
+        counts["forget"] = forgotten
     head = "Plan: " + ", ".join(f"{number} to {verb}" for verb, number in counts.items()) + "."
     return [head] + [f"  {verb} {address}" for verb, address in changed]
 

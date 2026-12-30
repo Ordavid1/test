@@ -4,6 +4,9 @@ Tells a person when someone changes the things that protect the data: who has ac
 encryption keys, the organisation rules and the firewall. The Israeli regulations ask for a documented review of
 the access log (Reg. 10); these alerts turn the review of the riskiest events from a monthly chore into a message.
 
+Access changes are matched on every service that logs `SetIamPolicy`, whether or not it says what changed. Keys
+are left to their own alert.
+
 ## Inputs
 
 | Name | Needed | What it is |
@@ -28,6 +31,7 @@ Run with `terraform test` against a mocked provider, so no cloud account is need
 
 - `watches_the_changes_that_matter` (checks a configuration)
 - `sends_alerts_to_the_security_address` (checks a configuration)
+- `access_changes_are_seen_on_every_service` (checks a configuration)
 
 ## Not yet proven
 

@@ -58,6 +58,12 @@ variable "services" {
   ]
 }
 
+variable "enable_services_after" {
+  description = "Anything that must exist before the APIs are switched on. Only the order matters; the values are not used."
+  type        = list(string)
+  default     = []
+}
+
 variable "log_retention_days" {
   description = "How long access logs are kept. The Israeli regulations ask for 24 months at the medium and high levels."
   type        = number

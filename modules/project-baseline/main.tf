@@ -11,6 +11,9 @@ resource "google_project_service" "enabled" {
   project            = var.project_id
   service            = each.key
   disable_on_destroy = false
+
+  # Enabling some APIs creates things by itself, so whatever must be in force before that is waited for here.
+  depends_on = [var.enable_services_after]
 }
 
 # Record every read and write of data, not only administrative changes (Reg. 10: access control and logging).

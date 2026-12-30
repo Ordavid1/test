@@ -39,6 +39,9 @@ jobs:
       - name: No passwords, keys or tokens anywhere in the history
         run: ./.tb-tools/gitleaks git --redact --verbose --no-banner --exit-code 1 .
 
+  # Looks for package files with known vulnerabilities. The repository has none today, so this job passes having
+  # checked nothing until one arrives. It does not read .terraform.lock.hcl and proves nothing about the Terraform
+  # providers or the actions; .github/dependabot.yml covers those.
   dependency-audit:
     name: dependency-audit
     runs-on: ubuntu-24.04
@@ -57,9 +60,12 @@ jobs:
           ./.tb-tools/osv-scanner scan source --recursive .
           code=$?
           set -e
-          # 128 means the scanner found no dependency files at all, which is not a finding.
+          # 128 means the scanner found no package file it can read. That is not a finding, and not a clean bill
+          # either: nothing was checked.
           if [ "${code}" -eq 128 ]; then
-            echo "::notice::No dependency files found to check."
+            note="Nothing was checked: there is no package file here. This says nothing about Terraform providers or actions, which .github/dependabot.yml covers."
+            echo "::notice::${note}"
+            echo "${note}" >> "${GITHUB_STEP_SUMMARY}"
             exit 0
           fi
           exit "${code}"

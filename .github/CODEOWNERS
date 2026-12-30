@@ -1,5 +1,4 @@
-# A change to the pipeline, the plan check or the infrastructure needs the owner's review before it can merge.
-/.github/   @Ordavid1
-/scripts/   @Ordavid1
-/envs/      @Ordavid1
-/modules/   @Ordavid1
+# The owner is asked to review every change: the pipeline, the infrastructure, and the files that decide what the
+# scans and git leave out. The rules for main don't demand that review yet, because an owner who works alone cannot
+# approve their own pull request. Demand it as soon as a second person can write here.
+*   @Ordavid1

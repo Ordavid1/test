@@ -47,7 +47,7 @@ resource "google_storage_bucket" "this" {
 
   lifecycle {
     precondition {
-      condition     = length(setintersection(concat(values(var.object_users), values(var.object_viewers)), local.forbidden_members)) == 0
+      condition     = length(setintersection(concat(values(var.object_users), values(var.object_viewers), [for writer in values(var.prefix_writers) : writer.member]), local.forbidden_members)) == 0
       error_message = "A bucket is never shared with allUsers or allAuthenticatedUsers (hard rule HR-05)."
     }
   }
@@ -67,4 +67,20 @@ resource "google_storage_bucket_iam_member" "viewer" {
   bucket = google_storage_bucket.this.name
   role   = "roles/storage.objectViewer"
   member = each.value
+}
+
+# The condition covers objects only. Listing is asked of the bucket itself, so a writer that must list files needs
+# to be in object_viewers as well.
+resource "google_storage_bucket_iam_member" "prefix_writer" {
+  for_each = var.prefix_writers
+
+  bucket = google_storage_bucket.this.name
+  role   = "roles/storage.objectUser"
+  member = each.value.member
+
+  condition {
+    title       = "writes-under-prefix"
+    description = "Reads and writes only the files whose names start with ${each.value.prefix}"
+    expression  = "resource.name.startsWith(\"projects/_/buckets/${var.name}/objects/${each.value.prefix}\")"
+  }
 }

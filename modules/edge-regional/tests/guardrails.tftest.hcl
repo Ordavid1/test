@@ -59,3 +59,32 @@ run "refuses_a_region_outside_the_home_regions" {
   }
   expect_failures = [var.region]
 }
+
+run "the_attack_rules_are_read_before_the_rate_limit" {
+  command = plan
+
+  assert {
+    condition     = alltrue([for rule in values(google_compute_region_security_policy_rule.waf) : rule.priority < google_compute_region_security_policy_rule.rate_limit.priority])
+    error_message = "Only the first matching rule applies, and the rate limit matches everything, so it comes last."
+  }
+}
+
+run "the_certificate_names_follow_the_domain" {
+  command = plan
+  variables {
+    domain = "other.example.co.il"
+  }
+
+  assert {
+    condition     = google_certificate_manager_certificate.this.name == "tb-edge-cert-${substr(sha256("other.example.co.il"), 0, 8)}" && google_certificate_manager_dns_authorization.this.name == "tb-edge-auth-${substr(sha256("other.example.co.il"), 0, 8)}"
+    error_message = "A new domain gets new names, so its certificate can be made before the old one is removed."
+  }
+}
+
+run "neither_entry_is_built_without_the_proxy_subnet" {
+  command = plan
+  variables {
+    proxy_subnetwork_id = ""
+  }
+  expect_failures = [google_compute_forwarding_rule.https, google_compute_forwarding_rule.redirect]
+}

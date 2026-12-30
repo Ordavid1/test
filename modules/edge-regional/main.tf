@@ -12,24 +12,38 @@ resource "google_compute_address" "this" {
 
 # ------------------------------------------------------------------ certificate
 
+# The names carry the domain, so that a new domain's certificate is made next to the old one, which the proxy is
+# still using, and the old one is removed only after the proxy has moved over.
+locals {
+  domain_hash = substr(sha256(var.domain), 0, 8)
+}
+
 resource "google_certificate_manager_dns_authorization" "this" {
   project     = var.project_id
-  name        = "${var.name_prefix}-edge-auth"
+  name        = "${var.name_prefix}-edge-auth-${local.domain_hash}"
   location    = var.region
   domain      = var.domain
   type        = "PER_PROJECT_RECORD"
   description = "Proves control of the domain so Google can issue and renew the certificate."
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "google_certificate_manager_certificate" "this" {
   project     = var.project_id
-  name        = "${var.name_prefix}-edge-cert"
+  name        = "${var.name_prefix}-edge-cert-${local.domain_hash}"
   location    = var.region
   description = "Google-managed certificate for ${var.domain}, held in the home region."
 
   managed {
     domains            = [var.domain]
     dns_authorizations = [google_certificate_manager_dns_authorization.this.id]
+  }
+
+  lifecycle {
+    create_before_destroy = true
   }
 }
 
@@ -51,12 +65,14 @@ resource "google_compute_region_security_policy" "this" {
   description = "Rate limit and web attack rules in front of the app."
 }
 
+# Only the first rule that matches is applied, lowest number first. The rate limit matches every request and lets
+# those under the limit through, so it comes after the attack rules; ahead of them, nothing would reach them.
 resource "google_compute_region_security_policy_rule" "rate_limit" {
   project         = var.project_id
   region          = var.region
   security_policy = google_compute_region_security_policy.this.name
   description     = "One address may not flood the app."
-  priority        = 1000
+  priority        = 3000
   action          = "throttle"
   preview         = var.waf_preview
 
@@ -85,7 +101,7 @@ resource "google_compute_region_security_policy_rule" "waf" {
   region          = var.region
   security_policy = google_compute_region_security_policy.this.name
   description     = "Preconfigured rule set ${each.key}"
-  priority        = 2000 + each.value
+  priority        = 1000 + each.value
   action          = "deny(403)"
   preview         = var.waf_preview
 
@@ -198,4 +214,12 @@ resource "google_compute_forwarding_rule" "redirect" {
   ip_address            = google_compute_address.this.id
   target                = google_compute_region_target_http_proxy.redirect.id
   network               = var.network_id
+
+  # The proxy subnet must exist first.
+  lifecycle {
+    precondition {
+      condition     = var.proxy_subnetwork_id != ""
+      error_message = "The load balancer needs the proxy subnet from the network module."
+    }
+  }
 }
