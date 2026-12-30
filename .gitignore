@@ -1,0 +1,20 @@
+# Terraform state and plans hold resource details: never commit them.
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfplan
+tfplan*
+plan.out
+crash.log
+# This repository can be read by anyone; the file holds who gets alerts.
+owner.auto.tfvars
+# A JSON file here is most likely a key or a plan dump.
+*.json
+# Modules are not run on their own; only the environments pin provider versions.
+modules/*/.terraform.lock.hcl
+# The one JSON file that belongs here: the recorded scanner versions.
+!.github/tb/tools.lock.json
+# Scanners fetched during a run.
+.tb-tools/
+# Left behind by the Python checks.
+__pycache__/

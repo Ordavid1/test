@@ -1,0 +1,54 @@
+# Vendor platform for the brain
+
+Google Cloud for one small rules-only service, in me-west1 only, with no service account key files.
+
+## Layout
+
+- `modules/platform`: the whole platform, driven by variables. Every environment calls it.
+- `modules/brain-hosting`: the server team's own Terraform for the signing key (HSM, P-384), the shared bucket
+  `<project_id>-brain-state`, the licence records bucket `<project_id>-brain-records` and the service's grants on
+  them. Their Terraform files are copied unchanged, so a newer version is dropped in over them; only `platform_wiring.tf` is
+  ours. The shared bucket keeps no old versions and no deleted files, on purpose: its handbook lives with the
+  server's code.
+- The other folders in `modules/` are copied from the template base (`kms`, `storage-bucket` and `run-service`
+  gained a few read-only outputs, so that tests can see the wiring).
+- `envs/test`: the Test environment. Project values are in `terraform.tfvars`. The owner's e-mail addresses (who
+  gets alerts) are in `owner.auto.tfvars`, which is not in the repository: the pipeline fetches it from
+  `gs://<project_id>-tf-state/settings/test/`, and a local run needs a copy in `envs/test`.
+
+## Phases
+
+1. First apply, local state: APIs, keys, logs, network, buckets, service (placeholder image), alerts.
+2. Move state to `<project_id>-tf-state` (see `envs/test/backend.tf`).
+3. Turn on as needed: `github_repository` + `github_repository_id` (pipeline sign-in and image registry),
+   `front_door_enabled` + `domain` (public load balancer), `guardrails_enabled` (organisation policies; needs a
+   right granted at organisation level).
+
+Until the front door is on, nothing outside the network can call the service.
+
+The signing key and the encryption keys have `prevent_destroy`, so `terraform destroy` stops at them. That is meant.
+
+## How a change travels
+
+1. **Pull request.** `tb-infrastructure.yml` formats, validates and tests everything with no cloud account.
+2. **Plan.** The same run plans `envs/test` with a read-only identity and `scripts/plan_check.py` checks the plan
+   against the hard rules. A pull request from a fork gets the tests only, so read it before trusting it.
+3. **Merge.** The owner reviews and merges into `main`.
+4. **Change window.** The owner opens one with their own sign-in. It closes by itself after a few hours.
+5. **Apply.** `tb-apply.yml` plans again, checks that plan and applies exactly that plan. If it ran before the
+   window was open, run it again from the Actions tab.
+
+Run logs show counts and resource addresses only. To read a full plan, make it on your own machine. A change that
+deletes or replaces a key, bucket, log bucket, sign-in pool or service account is refused by the pipeline; the
+owner applies it, after `plan_check.py --allow-destroy ADDRESS` on their own plan.
+
+The workflows take their settings from `envs/test/pipeline.env`. Before they can be used in an environment, phase 2
+and the pipeline sign-in from phase 3 are applied there and `owner.auto.tfvars` is in the state bucket.
+
+## Check
+
+The checks need Terraform 1.11 or newer (the tests use `override_during`); run with 1.13.5.
+
+    TERRAFORM=/path/to/terraform scripts/check.sh
+
+Never run `terraform apply` without an approved plan.
