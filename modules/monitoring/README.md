@@ -22,6 +22,7 @@ and the older way of changing a rule on this project.
 
 - `alert_policy_names`
 - `watched_filters`: The log filters being watched, by short name.
+- `notification_channel_ids`: The e-mail channels, so that alerts made elsewhere reach the same people. Empty without an address.
 
 ## What it creates
 

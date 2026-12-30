@@ -1,16 +1,24 @@
-# Organisation policies set on the project. They block the unsafe option for everyone, including a future
-# administrator and including this automation, so a later mistake fails instead of leaking.
+# Organisation policies set on one project, or on the folder that holds several. They block the unsafe option for
+# everyone, including a future administrator and including this automation, so a later mistake fails instead of
+# leaking.
 #
-# They are set at project level on purpose: the automation needs no rights over the whole organisation, and
-# removing the product is one `terraform destroy` away.
+# On a project, the pipeline needs no rights outside it and removing the product is one `terraform destroy` away.
+# On a folder, every project in it is covered from its first minute and no project's own administrator can lift a
+# rule; setting them there takes a right that exists only on the organisation, so a person does it.
 
 locals {
-  parent = "projects/${var.project_id}"
+  on_folder = var.folder_id != null
+  # coalesce only so that a call with neither value reaches the clear refusal in variables.tf.
+  parent = local.on_folder ? "folders/${var.folder_id}" : "projects/${coalesce(var.project_id, "none")}"
+
+  # Which projects may hold the keys that protect data: on a folder, any project inside it.
+  key_projects = local.on_folder ? "under:${local.parent}" : local.parent
 
   boolean_rules = toset([
     "iam.disableServiceAccountKeyCreation",            # HR-04 no long-lived keys
     "iam.disableServiceAccountKeyUpload",              # HR-04
     "iam.automaticIamGrantsForDefaultServiceAccounts", # default accounts get no Editor role
+    "iam.disableAuditLoggingExemption",                # nobody can be left out of the access log
     "storage.publicAccessPrevention",                  # HR-05 no public stores
     "storage.uniformBucketLevelAccess",
     "storage.secureHttpTransport", # HR-05 files are never served over plain HTTP
@@ -28,7 +36,7 @@ locals {
       "gcp.restrictTLSVersion"            = { allowed = [], denied = var.min_tls_denied_versions, deny_all = false }                       # HR-05
       "gcp.restrictEndpointUsage"         = { allowed = [], denied = var.denied_endpoints, deny_all = false }                              # HR-01
       "gcp.restrictNonCmekServices"       = { allowed = [], denied = var.cmek_required_services, deny_all = false }                        # HR-06
-      "gcp.restrictCmekCryptoKeyProjects" = { allowed = ["projects/${var.project_id}"], denied = [], deny_all = false }                    # HR-06
+      "gcp.restrictCmekCryptoKeyProjects" = { allowed = [local.key_projects], denied = [], deny_all = false }                              # HR-06
       "run.allowedIngress"                = { allowed = ["internal", "internal-and-cloud-load-balancing"], denied = [], deny_all = false } # HR-05
       "run.allowedVPCEgress"              = { allowed = ["all-traffic"], denied = [], deny_all = false }
       "compute.vmExternalIpAccess"        = { allowed = [], denied = [], deny_all = true }
@@ -44,6 +52,15 @@ locals {
     },
     length(var.allowed_member_customer_ids) == 0 ? {} : {
       "iam.allowedPolicyMemberDomains" = { allowed = var.allowed_member_customer_ids, denied = [], deny_all = false }
+    },
+    # Refuses every call to the service, whatever address is used. The endpoint rule above names addresses one by
+    # one, and Google also answers on content-... and ...mtls... names.
+    length(var.denied_services) == 0 ? {} : {
+      "gcp.restrictServiceUsage" = { allowed = [], denied = var.denied_services, deny_all = false }
+    },
+    # Which outside sign-in systems a project may trust to act inside it without a key.
+    length(var.allowed_sign_in_issuers) == 0 ? {} : {
+      "iam.workloadIdentityPoolProviders" = { allowed = var.allowed_sign_in_issuers, denied = [], deny_all = false }
     },
   )
 }

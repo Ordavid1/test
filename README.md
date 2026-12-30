@@ -12,6 +12,9 @@ Google Cloud for one small rules-only service, in me-west1 only, with no service
   server's code.
 - The other folders in `modules/` are copied from the template base (`kms`, `storage-bucket` and `run-service`
   gained a few read-only outputs, so that tests can see the wiring).
+- `modules/security`: the Security project and the rules on the folder that holds the three projects. One home for
+  every log, which neither the server nor the pipeline can reach.
+- `envs/security`: the root for `modules/security`. The owner applies it, never the pipeline (see below).
 - `envs/test`: the Test environment. Project values are in `terraform.tfvars`. The owner's e-mail addresses (who
   gets alerts) are in `owner.auto.tfvars`, which is not in the repository: the pipeline fetches it from
   `gs://<project_id>-tf-state/settings/test/`, and a local run needs a copy in `envs/test`.
@@ -51,6 +54,25 @@ is refused by the pipeline; the owner applies it, after `plan_check.py --allow-d
 
 The workflows take their settings from `envs/test/pipeline.env`. Before they can be used in an environment, phase 2
 and the pipeline sign-in from phase 3 are applied there and `owner.auto.tfvars` is in the state bucket.
+
+## Folder rules and the Security project
+
+The pipeline has no rights here, on purpose: whoever could reach it could also wipe the traces. A change still goes
+through a pull request with the same offline tests. After the merge the owner opens
+[Cloud Shell](https://shell.cloud.google.com) with their own admin sign-in and runs:
+
+    git clone -q https://github.com/Ordavid1/test tb; cd tb && git fetch -q && git checkout -q COMMIT && bash scripts/owner_apply.sh
+
+COMMIT is the reviewed commit that was merged. The script acts with full rights, so the version is named and not
+simply the newest.
+
+The script asks before every change. It gives that sign-in the two rights it needs for one hour, shows what would
+change, checks the plan with `plan_check.py` and applies exactly that plan. Then it proves the result: the rules are
+in force in every project, a bucket outside Tel Aviv is refused, and a log entry from Test can be read in the Security
+project. It can be run again at any time, and then continues where it stopped.
+
+Who gets the alerts is asked once and kept in the Security project's own bucket, never read from Test: whoever
+decides that decides who is warned.
 
 ## Check
 

@@ -1,10 +1,12 @@
 # org-guardrails
 
-Organisation policies set on the project. They block the unsafe option for everyone, including a future
-administrator and including this automation, so a later mistake fails instead of leaking.
+Organisation policies set on one project, or on the folder that holds several. They block the unsafe option for
+everyone, including a future administrator and including this automation, so a later mistake fails instead of
+leaking.
 
-They are set at project level on purpose: the automation needs no rights over the whole organisation, and
-removing the product is one `terraform destroy` away.
+On a project, the pipeline needs no rights outside it and removing the product is one `terraform destroy` away.
+On a folder, every project in it is covered from its first minute and no project's own administrator can lift a
+rule; setting them there takes a right that exists only on the organisation, so a person does it (`envs/security`).
 
 A new organisation rule can take several minutes to take effect. The platform sets these rules before it switches
 on the other APIs, but on a brand-new project that may still be too soon: also set
@@ -15,18 +17,23 @@ an open `default` network.
 
 | Name | Needed | What it is |
 |---|---|---|
-| `project_id` | yes | The project the rules apply to. |
+| `project_id` | one of the two | The project the rules apply to. |
+| `folder_id` | one of the two | Numeric id of the folder the rules apply to. Giving both, or neither, is refused. |
+| `denied_services` | no, default `[]` | Services that may not be used at all. Empty leaves the rule off. |
+| `allowed_sign_in_issuers` | no, default `[]` | The only outside sign-in systems that may be trusted. Each starts with https://. Empty leaves the rule off. |
 | `allowed_locations` | no, default `["in:me-west1-locations"]` | Where resources may be created. Value groups from Google's resource locations constraint. Refuses unsafe values. |
 | `denied_endpoints` | yes | API hostnames that must be refused. The brain passes every known AI endpoint except the approved ones. Refuses unsafe values. |
 | `approved_ai_models` | no, default `[]` | Model allow-list in the form publishers/PUBLISHER/models/MODEL:predict. Empty means no hosted model may be called. Refuses unsafe values. |
 | `cmek_required_services` | no, has a default | Services that may only create resources protected by the customer's own key. |
 | `allowed_member_customer_ids` | no, default `[]` | Google Workspace or Cloud Identity customer ids whose users may be granted access. Empty leaves the rule off. |
-| `min_tls_denied_versions` | no, default `["TLS_VERSION_1", "TLS_VERSION_1_1"]` | TLS versions refused by every Google API in the project. Refuses unsafe values. |
+| `min_tls_denied_versions` | no, default `["TLS_VERSION_1", "TLS_VERSION_1_1"]` | TLS versions refused by every Google API under the rules. Refuses unsafe values. |
 
 ## Outputs
 
 - `policy_names`: Every organisation policy this module manages.
 - `approved_ai_models`: The model allow-list in force. Empty means every hosted model is refused.
+- `boolean_rules`: Names of the on/off rules this module sets.
+- `list_rules`: Names of the rules with a list of values this module sets.
 
 ## What it creates
 
@@ -40,6 +47,12 @@ Run with `terraform test` against a mocked provider, so no cloud account is need
 - `approved_models_become_the_allow_list` (checks a configuration)
 - `refuses_a_list_that_leaves_the_global_ai_endpoint_open` (refuses a configuration)
 - `refuses_to_allow_old_tls` (refuses a configuration)
+- `rules_on_a_folder` (checks a configuration)
+- `optional_rules_are_off_by_default` (checks a configuration)
+- `optional_rules_on` (checks a configuration)
+- `refuses_neither_project_nor_folder` (refuses a configuration)
+- `refuses_both_project_and_folder` (refuses a configuration)
+- `refuses_an_issuer_that_is_not_https` (refuses a configuration)
 
 ## Not yet proven
 
