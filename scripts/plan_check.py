@@ -45,11 +45,14 @@ CONTROL_PERMISSIONS = frozenset((
 
 KEY_TYPES = ("google_service_account_key", "google_storage_hmac_key")
 # Losing one of these loses data, evidence or a sign-in that cannot be made again as it was. Without its log
-# routing or audit settings, what happens in the meantime is never recorded.
+# routing or audit settings, what happens in the meantime is never recorded. A rule, a project's lock against
+# deletion or an alert protects as much as they do: once it is gone, the unsafe thing can be done, or goes unseen.
 KEPT_TYPES = re.compile(
     r"^google_(kms_crypto_key|kms_key_ring|storage_bucket|logging_(project|folder|organization|billing_account)"
-    r"_(bucket_config|sink)|(project|folder|organization)_iam_audit_config|iam_workload_identity_pool"
-    r"|iam_workload_identity_pool_provider|service_account)$")
+    r"_(bucket_config|sink)|logging_(folder|organization)_settings|logging_metric"
+    r"|(project|folder|organization)_iam_audit_config|iam_workload_identity_pool"
+    r"|iam_workload_identity_pool_provider|service_account|org_policy_policy|resource_manager_lien"
+    r"|monitoring_(alert_policy|notification_channel))$")
 
 LOCATION_KEYS = ("location", "location_id", "region", "locations", "zone")
 # What these hold stays where their location says, so "global" is a choice there and not a default: keys, logs,

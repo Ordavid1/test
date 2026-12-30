@@ -20,6 +20,7 @@ are left to their own alert.
 
 - `alert_policy_names`
 - `watched_filters`: The log filters being watched, by short name.
+- `notification_channel_ids`: The e-mail channels, so that alerts made elsewhere reach the same people. Empty without an address.
 
 ## What it creates
 

@@ -285,6 +285,23 @@ class Destroy(unittest.TestCase):
         self.assertEqual(rules(plan(resource("google_project_service", None, actions=("delete",)))), [])
 
 
+    protections = ("google_org_policy_policy", "google_resource_manager_lien", "google_logging_metric",
+                   "google_monitoring_alert_policy", "google_monitoring_notification_channel",
+                   "google_logging_folder_settings", "google_logging_organization_settings")
+
+    def test_removing_a_protection_is_refused_unless_named(self):
+        for kind in self.protections:
+            for actions in (("delete",), ("delete", "create"), ("forget",)):
+                address = f'module.a["b"].{kind}.x[0]'
+                document = plan(resource(kind, None if "create" not in actions else {}, actions=actions,
+                                         address=address))
+                self.assertEqual(rules(document), ["kept-resource"], kind)
+                self.assertEqual(rules(document, allow_destroy=[address]), [], kind)
+
+    def test_changing_a_protection_in_place_is_not_refused(self):
+        for kind in self.protections:
+            self.assertEqual(rules(plan(resource(kind, {}, actions=("update",), before={}))), [], kind)
+
     def test_forgetting_is_like_deleting(self):
         for actions in (("forget",), ("create", "forget")):
             document = plan(resource("google_logging_project_sink", None, actions=actions))
