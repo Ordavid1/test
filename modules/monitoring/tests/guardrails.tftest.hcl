@@ -33,6 +33,15 @@ run "a_look_at_the_firewall_is_not_a_change" {
   }
 }
 
+run "both_ways_to_change_an_organisation_rule_are_seen" {
+  command = plan
+
+  assert {
+    condition     = alltrue([for part in ["logName:\"cloudaudit.googleapis.com%2Factivity\"", "\"orgpolicy.googleapis.com\"", "\"cloudresourcemanager.googleapis.com\"", "\"OrgPolicy\""] : strcontains(google_monitoring_alert_policy.watch["org-rule-changed"].conditions[0].condition_matched_log[0].filter, part)])
+    error_message = "The newer and the older way of changing an organisation rule both raise the alert."
+  }
+}
+
 run "sends_alerts_to_the_security_address" {
   command = plan
   variables {

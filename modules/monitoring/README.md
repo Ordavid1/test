@@ -6,7 +6,8 @@ the access log (Reg. 10); these alerts turn the review of the riskiest events fr
 
 Access changes are matched on every service that logs `SetIamPolicy`, whether or not it says what changed. Keys
 are left to their own alert. The firewall alert looks only at Google's log of changes, because reading the
-firewall, which every plan does, is logged under similar names.
+firewall, which every plan does, is logged under similar names. The organisation rule alert watches both the newer
+and the older way of changing a rule on this project.
 
 ## Inputs
 

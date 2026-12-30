@@ -28,9 +28,11 @@ locals {
       title  = "An encryption key was disabled, destroyed or re-shared"
       filter = "protoPayload.serviceName=\"cloudkms.googleapis.com\" AND protoPayload.methodName:(\"DestroyCryptoKeyVersion\" OR \"UpdateCryptoKeyVersion\" OR \"SetIamPolicy\")"
     }
+    # Anything the organisation policy service writes to the log of changes is a change, so no method is named. The
+    # older interface logs under another service.
     org-rule-changed = {
       title  = "An organisation rule was changed or removed"
-      filter = "protoPayload.serviceName=\"orgpolicy.googleapis.com\" AND protoPayload.methodName:(\"CreatePolicy\" OR \"UpdatePolicy\" OR \"DeletePolicy\")"
+      filter = "logName:\"cloudaudit.googleapis.com%2Factivity\" AND (protoPayload.serviceName=\"orgpolicy.googleapis.com\" OR (protoPayload.serviceName=\"cloudresourcemanager.googleapis.com\" AND protoPayload.methodName:\"OrgPolicy\"))"
     }
     # These names cover reads as well, and every Terraform plan reads the firewall. Google writes changes to the
     # activity log and reads to another one, so the log is what tells them apart.
