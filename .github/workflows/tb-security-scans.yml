@@ -1,0 +1,64 @@
+# Secret and dependency scans. The scanners are fetched at the exact version and checksum recorded in
+# .github/tb/tools.lock.json, and these jobs hold no secret and no cloud sign-in, so a compromised scanner
+# release has nothing to steal here.
+name: tb security scans
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Mondays 03:17 UTC, so a quiet repository still hears about newly published vulnerabilities.
+    - cron: "17 3 * * 1"
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: tb-scans-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the scanner and check its checksum
+        run: python3 .github/tb/fetch_tool.py gitleaks
+      - name: No passwords, keys or tokens anywhere in the history
+        run: ./.tb-tools/gitleaks git --redact --no-banner --exit-code 1 .
+
+  dependency-audit:
+    name: dependency-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the scanner and check its checksum
+        run: python3 .github/tb/fetch_tool.py osv-scanner
+      - name: No dependency with a known vulnerability
+        run: |
+          set +e
+          ./.tb-tools/osv-scanner scan source --recursive .
+          code=$?
+          set -e
+          # 128 means the scanner found no dependency files at all, which is not a finding.
+          if [ "${code}" -eq 128 ]; then
+            echo "::notice::No dependency files found to check."
+            exit 0
+          fi
+          exit "${code}"

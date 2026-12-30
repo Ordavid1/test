@@ -1,0 +1,5 @@
+# A change to the pipeline, the plan check or the infrastructure needs the owner's review before it can merge.
+/.github/   @Ordavid1
+/scripts/   @Ordavid1
+/envs/      @Ordavid1
+/modules/   @Ordavid1
