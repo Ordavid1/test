@@ -1,0 +1,20 @@
+# Keeps the pipeline's actions and the Terraform providers current. Security fixes are proposed at once; ordinary
+# updates wait a week, so a release that turns out to be compromised is usually withdrawn before it is ever
+# proposed here.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      pipeline:
+        patterns: ["*"]
+  - package-ecosystem: terraform
+    directory: /envs/test
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

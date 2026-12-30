@@ -1,0 +1,7 @@
+# The scanner's own rules, all of them, minus one kind of false alarm.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Names of signing and encryption methods in Google Cloud KMS, such as EC_SIGN_P384_SHA384. They are public words, and the generic rule takes them for keys when they stand next to the word key."
+regexes = ['''^(EC_SIGN|RSA_SIGN|RSA_DECRYPT|PQ_SIGN|HMAC|KEM)_[A-Z0-9_]{3,40}$''']

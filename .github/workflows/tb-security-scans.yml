@@ -1,0 +1,71 @@
+# Secret and dependency scans. The scanners are fetched at the exact version and checksum recorded in
+# .github/tb/tools.lock.json, and these jobs hold no secret and no cloud sign-in, so a compromised scanner
+# release has nothing to steal here.
+name: tb security scans
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Mondays 03:17 UTC, so a quiet repository still hears about newly published vulnerabilities.
+    - cron: "17 3 * * 1"
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: tb-scans-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the scanner and check its checksum
+        run: python3 .github/tb/fetch_tool.py gitleaks
+      # The log names the file, line and rule. The value itself is never printed.
+      - name: No passwords, keys or tokens anywhere in the history
+        run: ./.tb-tools/gitleaks git --redact --verbose --no-banner --exit-code 1 .
+
+  # Looks for package files with known vulnerabilities. The repository has none today, so this job passes having
+  # checked nothing until one arrives. It does not read .terraform.lock.hcl and proves nothing about the Terraform
+  # providers or the actions; .github/dependabot.yml covers those.
+  dependency-audit:
+    name: dependency-audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the scanner and check its checksum
+        run: python3 .github/tb/fetch_tool.py osv-scanner
+      - name: No dependency with a known vulnerability
+        run: |
+          set +e
+          ./.tb-tools/osv-scanner scan source --recursive .
+          code=$?
+          set -e
+          # 128 means the scanner found no package file it can read. That is not a finding, and not a clean bill
+          # either: nothing was checked.
+          if [ "${code}" -eq 128 ]; then
+            note="Nothing was checked: there is no package file here. This says nothing about Terraform providers or actions, which .github/dependabot.yml covers."
+            echo "::notice::${note}"
+            echo "${note}" >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          exit "${code}"

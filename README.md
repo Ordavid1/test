@@ -39,8 +39,8 @@ The signing key and the encryption keys have `prevent_destroy`, so `terraform de
    window was open, run it again from the Actions tab.
 
 Run logs show counts and resource addresses only. To read a full plan, make it on your own machine. A change that
-deletes or replaces a key, bucket, log bucket, sign-in pool or service account is refused by the pipeline; the
-owner applies it, after `plan_check.py --allow-destroy ADDRESS` on their own plan.
+deletes, replaces or forgets a key, bucket, log bucket, log route, audit setting, sign-in pool or service account
+is refused by the pipeline; the owner applies it, after `plan_check.py --allow-destroy ADDRESS` on their own plan.
 
 The workflows take their settings from `envs/test/pipeline.env`. Before they can be used in an environment, phase 2
 and the pipeline sign-in from phase 3 are applied there and `owner.auto.tfvars` is in the state bucket.
