@@ -32,9 +32,11 @@ locals {
       title  = "An organisation rule was changed or removed"
       filter = "protoPayload.serviceName=\"orgpolicy.googleapis.com\" AND protoPayload.methodName:(\"CreatePolicy\" OR \"UpdatePolicy\" OR \"DeletePolicy\")"
     }
+    # These names cover reads as well, and every Terraform plan reads the firewall. Google writes changes to the
+    # activity log and reads to another one, so the log is what tells them apart.
     firewall-changed = {
       title  = "The firewall was changed"
-      filter = "protoPayload.serviceName=\"compute.googleapis.com\" AND protoPayload.methodName:(\"irewallPolic\" OR \"firewalls\")"
+      filter = "logName:\"cloudaudit.googleapis.com%2Factivity\" AND protoPayload.serviceName=\"compute.googleapis.com\" AND protoPayload.methodName:(\"irewallPolic\" OR \"firewalls\")"
     }
     key-file-created = {
       title  = "A long-lived service account key was created"

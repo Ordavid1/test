@@ -24,6 +24,15 @@ run "watches_the_changes_that_matter" {
   }
 }
 
+run "a_look_at_the_firewall_is_not_a_change" {
+  command = plan
+
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.watch["firewall-changed"].conditions[0].condition_matched_log[0].filter, "logName:\"cloudaudit.googleapis.com%2Factivity\"")
+    error_message = "Only entries from the log of changes raise the firewall alert."
+  }
+}
+
 run "sends_alerts_to_the_security_address" {
   command = plan
   variables {

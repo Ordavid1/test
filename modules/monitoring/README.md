@@ -5,7 +5,8 @@ encryption keys, the organisation rules and the firewall. The Israeli regulation
 the access log (Reg. 10); these alerts turn the review of the riskiest events from a monthly chore into a message.
 
 Access changes are matched on every service that logs `SetIamPolicy`, whether or not it says what changed. Keys
-are left to their own alert.
+are left to their own alert. The firewall alert looks only at Google's log of changes, because reading the
+firewall, which every plan does, is logged under similar names.
 
 ## Inputs
 

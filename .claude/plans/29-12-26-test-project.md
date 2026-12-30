@@ -6,8 +6,8 @@ Project `test-519219`, Tel Aviv (`me-west1`) only. Same code later builds Produc
 |---|---|---|
 | 1 | Foundation: services, hardware-held keys, access log kept two years, private network with no internet access, storage, alerts, the service with Google's placeholder page | done 30 December 2026: 69 resources, and a second plan found nothing to change |
 | 2 | Terraform's state moves from the local disk to its bucket | done 30 December 2026 |
-| 3 | Repository Ordavid1/test (public for now), keyless GitHub sign-in, image registry | built 30 December 2026: 54 more resources, for Ordavid1/test (id 1517207217). First run on GitHub: see the pull request |
-| 4 | Sign-in through GitHub proven, then every right of the setup identity removed | waits for 3 |
+| 3 | Repository Ordavid1/test (public for now), keyless GitHub sign-in, image registry | done 30 December 2026: 54 more resources, for Ordavid1/test (id 1517207217). Both sign-ins work: the read-only one on the pull request, the apply one on the merge, which found nothing to change |
+| 4 | Sign-in through GitHub proven, then every right of the setup identity removed | sign-in proven 30 December 2026; removing the rights is next |
 | 5 | The real server (needs the finished 0.5.0 of the core) and the front door | waits for the core and a domain name. Its key, buckets and grants are already in step 1 |
 | 6 | Organisation rules, spending alert, log lock | need rights outside this project |
 
@@ -59,6 +59,7 @@ Claude's review, in place of Codex, which stopped with an error. 14 points, all 
 Five of these change the Test project: two alerts, and three grants on the state bucket. They are applied by the setup identity before the merge, because a pipeline that changes its own right to write the state can lock itself out halfway.
 
 ## Found while building
+- The firewall alert also fired when somebody only read the firewall, which every plan does (3 of the 15 emails of 30 December 2026). Fixed in the second pull request, which is also the first change the pipeline applies itself, inside a change window.
 - Switching on the Compute API made Google add a `default` network that allows SSH and RDP from the whole internet. It was empty and was deleted on 30 December 2026. For Production and Security, the organisation rule `compute.skipDefaultNetworkCreation` (module `org-guardrails`) has to be on before that API is.
 - To tidy in the first pull request: the firewall rule `allow-inside-subnet` speaks of a database endpoint that no longer exists. Check whether the rule is still needed.
 - The firewall alert was seen to open 28 seconds after a real firewall event (30 December 2026). An event 90 seconds after the alert was created raised nothing, so give a new alert about five minutes before trusting it.
