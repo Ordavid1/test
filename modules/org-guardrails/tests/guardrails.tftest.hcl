@@ -59,3 +59,84 @@ run "refuses_to_allow_old_tls" {
   }
   expect_failures = [var.min_tls_denied_versions]
 }
+
+run "rules_on_a_folder" {
+  command = plan
+  variables {
+    project_id = null
+    folder_id  = "123456789012"
+  }
+  assert {
+    condition     = alltrue([for name, rule in google_org_policy_policy.boolean : rule.parent == "folders/123456789012" && rule.name == "folders/123456789012/policies/${name}"]) && alltrue([for name, rule in google_org_policy_policy.list : rule.parent == "folders/123456789012" && rule.name == "folders/123456789012/policies/${name}"])
+    error_message = "Every rule sits on the folder."
+  }
+  assert {
+    condition     = google_org_policy_policy.list["gcp.restrictCmekCryptoKeyProjects"].spec[0].rules[0].values[0].allowed_values == tolist(["under:folders/123456789012"])
+    error_message = "Keys may come from any project inside the folder, and from nowhere else."
+  }
+  assert {
+    condition     = google_org_policy_policy.boolean["iam.disableAuditLoggingExemption"].spec[0].rules[0].enforce == "TRUE"
+    error_message = "Nobody can be left out of the access log."
+  }
+}
+
+run "optional_rules_are_off_by_default" {
+  command = plan
+
+  assert {
+    condition     = !contains(keys(google_org_policy_policy.list), "gcp.restrictServiceUsage") && !contains(keys(google_org_policy_policy.list), "iam.workloadIdentityPoolProviders")
+    error_message = "Neither optional rule is set unless asked for."
+  }
+  assert {
+    condition     = google_org_policy_policy.list["gcp.restrictCmekCryptoKeyProjects"].spec[0].rules[0].values[0].allowed_values == tolist(["projects/example-project-il"])
+    error_message = "On a project, keys come from that project."
+  }
+  assert {
+    condition     = output.boolean_rules == sort(keys(google_org_policy_policy.boolean)) && output.list_rules == sort(keys(google_org_policy_policy.list))
+    error_message = "The names given out by kind are the rules that are set."
+  }
+}
+
+run "optional_rules_on" {
+  command = plan
+  variables {
+    denied_services         = ["aiplatform.googleapis.com"]
+    allowed_sign_in_issuers = ["https://token.actions.githubusercontent.com"]
+  }
+  assert {
+    condition     = google_org_policy_policy.list["gcp.restrictServiceUsage"].spec[0].rules[0].values[0].denied_values == tolist(["aiplatform.googleapis.com"])
+    error_message = "The denied service cannot be called at any address."
+  }
+  assert {
+    condition     = google_org_policy_policy.list["iam.workloadIdentityPoolProviders"].spec[0].rules[0].values[0].allowed_values == tolist(["https://token.actions.githubusercontent.com"])
+    error_message = "Only the named sign-in system may be trusted."
+  }
+  assert {
+    condition     = contains(output.list_rules, "gcp.restrictServiceUsage") && contains(output.list_rules, "iam.workloadIdentityPoolProviders")
+    error_message = "The optional rules are named with the others."
+  }
+}
+
+run "refuses_neither_project_nor_folder" {
+  command = plan
+  variables {
+    project_id = null
+  }
+  expect_failures = [var.folder_id]
+}
+
+run "refuses_both_project_and_folder" {
+  command = plan
+  variables {
+    folder_id = "123456789012"
+  }
+  expect_failures = [var.folder_id]
+}
+
+run "refuses_an_issuer_that_is_not_https" {
+  command = plan
+  variables {
+    allowed_sign_in_issuers = ["http://token.example.com"]
+  }
+  expect_failures = [var.allowed_sign_in_issuers]
+}
