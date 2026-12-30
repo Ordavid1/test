@@ -35,8 +35,9 @@ jobs:
           persist-credentials: false
       - name: Fetch the scanner and check its checksum
         run: python3 .github/tb/fetch_tool.py gitleaks
+      # The log names the file, line and rule. The value itself is never printed.
       - name: No passwords, keys or tokens anywhere in the history
-        run: ./.tb-tools/gitleaks git --redact --no-banner --exit-code 1 .
+        run: ./.tb-tools/gitleaks git --redact --verbose --no-banner --exit-code 1 .
 
   dependency-audit:
     name: dependency-audit
