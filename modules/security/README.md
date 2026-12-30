@@ -6,6 +6,7 @@ of the three projects, which neither the server nor the GitHub pipeline can reac
 
 - The organisation rules sit on the folder (`modules/org-guardrails`), with AI refused as a service and GitHub as
   the only outside sign-in system.
+- Order: the rules are set after the state bucket has its own key, or Google could refuse to save Terraform's state.
 - Every read and write of data is recorded, set on the folder so that no project can switch it off.
 - One route on the folder brings every log of its projects to one bucket in Tel Aviv. One route on the organisation
   adds the audit records of the organisation itself, and nothing else from it.

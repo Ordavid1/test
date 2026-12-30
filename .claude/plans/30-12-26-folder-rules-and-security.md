@@ -16,6 +16,8 @@ Or decided on 30 December 2026 that these two come before the real server goes o
 - **Rules sit on the folder.** All three projects inherit them, a project's own administrator cannot override them, and a project added later has them from its first minute. The right to change them exists only on the organisation.
 - **One folder route brings every log of the three projects to one bucket.** Test keeps its own copy as well. The route is set above the projects, so nobody inside a project can switch it off.
 - **Changes on the organisation itself are recorded too**, because a right given there reaches all three projects. Nothing else in the organisation is copied.
+- **Nothing is taken from Test.** Not even the alert address: whoever could change it there would be the one who gets Security's warnings. The script asks once and keeps the answer in the Security project.
+- **In the Security project the rules come last.** The rule that demands our own key also refuses new files, and Terraform's own state is a file. So its bucket gets the key first.
 - **AI is blocked as a service**, not address by address: Google answers on more names than a list of addresses usually holds, and none of these projects calls a model.
 - **The central alerts use log metrics.** Google's ordinary log alerts only see entries that were born in their own project. The metric keeps the service and the kind of change, not who made it: metrics are stored outside Israel, and a name is personal data. Who did it is in the log.
 

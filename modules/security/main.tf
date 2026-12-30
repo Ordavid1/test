@@ -6,7 +6,7 @@ locals {
   folder     = "folders/${var.folder_id}"
   log_bucket = "${var.name_prefix}-access-logs" # the name modules/project-baseline gives its bucket
 
-  # Switched on ahead of the others, as in modules/platform.
+  # The one API the folder rules are set through. It has a resource of its own, which the rules wait for.
   policy_api = "orgpolicy.googleapis.com"
 
   # Only what this project uses. It runs nothing, so there is no compute and no network.
@@ -24,8 +24,11 @@ locals {
 
 # ---- The rules, and the project itself ----
 
-# The rules act only on what is made after them. So the API they are set through comes first, then the rules, then
-# every other API.
+# This project is built the other way round from modules/platform: its other APIs, its keys and its state bucket
+# come first, and the rules last. It has no compute, so there is no default network for a rule to prevent. What
+# must not happen is that the rule demanding our own key is in force while the state bucket has none: that rule
+# also refuses new files, and the files here are Terraform's own state and lock, so a run would stop with its
+# state lost. The script makes the bucket without a key, and the key is put on it here before the rules are set.
 resource "google_project_service" "org_policy" {
   project            = var.project_id
   service            = local.policy_api
@@ -43,7 +46,8 @@ module "guardrails" {
   approved_ai_models      = []
   allowed_sign_in_issuers = ["https://token.actions.githubusercontent.com"]
 
-  depends_on = [google_project_service.org_policy]
+  # The whole of tf_state, so that the bucket has its key first; see above.
+  depends_on = [google_project_service.org_policy, module.baseline, module.tf_state]
 }
 
 module "baseline" {
@@ -54,7 +58,6 @@ module "baseline" {
   region                 = var.region
   name_prefix            = var.name_prefix
   services               = local.services
-  enable_services_after  = module.guardrails.policy_names
   log_retention_days     = var.log_retention_days
   lock_log_bucket        = var.lock_log_bucket
   log_cmek               = true

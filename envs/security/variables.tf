@@ -4,8 +4,8 @@ variable "project_id" {
   type = string
 }
 
-# The next three are read from Google by scripts/owner_apply.sh and passed as TF_VAR_..., so that no number of the
-# organisation is written in this public repository.
+# The next three are read from Google by scripts/owner_apply.sh and passed with -var, so that no number of the
+# organisation is written in this public repository, and no settings file can replace them.
 variable "project_number" {
   description = "Numeric project number."
   type        = string

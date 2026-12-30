@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds and checks envs/security with the owner's own sign-in, normally in Google Cloud Shell. The GitHub
 # pipeline must not be able to touch the Security project, so a person runs this. Safe to run again at any point.
-#   bash scripts/owner_apply.sh [--account NAME]
+#   bash scripts/owner_apply.sh [--account NAME] [--allow-destroy ADDRESS]...
+# --allow-destroy names one thing the plan may delete or replace, when that is meant (see scripts/plan_check.py).
 # It never prints an e-mail address, a token or attribute values, because the owner pastes the output to us.
 # Must also work with macOS's old bash 3.2: no arrays, no ${x,,}, no mapfile.
 set +x # a traced run would print the token
@@ -15,7 +16,7 @@ WAIT=${TB_WAIT_SECONDS:-300}
 PAUSE=10
 [ "$WAIT" -ge "$PAUSE" ] || PAUSE=1
 
-WORK="" ACCOUNT="" ORG="" MEMBER="" CONDITION="" EXPIRES="" GRANTED="" LEFTOVER="" FAILED=0 FINISHED=0
+WORK="" ACCOUNT="" ORG="" MEMBER="" CONDITION="" EXPIRES="" GRANTED="" LEFTOVER="" ALLOW="" FAILED=0 FINISHED=0
 
 say() { printf '%s\n' "$*"; }
 # Error text from Google can quote who is signed in.
@@ -79,6 +80,7 @@ delete_leftover() { # the bucket that should have been refused; it is empty
 cleanup() { # runs on success, on any error and on Ctrl-C
   local code=$?
   set +e
+  [ ! -t 0 ] || stty echo 2>/dev/null # in case it stopped while a hidden answer was being typed
   trap '' INT TERM HUP PIPE # a second Ctrl-C or a closed window must not stop the tidying up
   [ "$FINISHED" = 1 ] || [ "$code" -lt 129 ] || say "Interrupted. Running this script again continues."
   delete_leftover
@@ -91,11 +93,20 @@ cleanup() { # runs on success, on any error and on Ctrl-C
 while [ $# -gt 0 ]; do
   case "$1" in
     --account) [ $# -ge 2 ] || die "--account needs a name after it"; ACCOUNT=$2; shift 2 ;;
-    *) die "unknown option. Usage: bash scripts/owner_apply.sh [--account NAME]" ;;
+    --allow-destroy)
+      [ $# -ge 2 ] && [ -n "$2" ] || die "--allow-destroy needs the address of one thing after it"
+      ALLOW="$ALLOW$2"$'\n'; shift 2 ;;
+    *) die "unknown option. Usage: bash scripts/owner_apply.sh [--account NAME] [--allow-destroy ADDRESS]..." ;;
   esac
 done
 cd "$(dirname "$0")/.."
 [ -d envs/security ] || die "envs/security is not in this copy of the repository; clone it again"
+# Terraform reads such files by itself, and they could change what is built or who is told.
+for file in envs/security/*.auto.tfvars envs/security/.*.auto.tfvars envs/security/*.tfvars.json \
+  envs/security/.*.tfvars.json; do
+  [ -e "$file" ] || [ -L "$file" ] || continue
+  [ "$file" = envs/security/owner.auto.tfvars ] || die "unexpected settings file $file; remove it, then run again"
+done
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/tb-owner.XXXXXX")
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -105,6 +116,7 @@ export CLOUDSDK_CORE_DISABLE_PROMPTS=1
 # Settings left in the shell must not change what Terraform does, or make it log the token.
 unset TF_LOG TF_LOG_CORE TF_LOG_PROVIDER TF_CLI_ARGS TF_CLI_ARGS_init TF_CLI_ARGS_plan TF_CLI_ARGS_apply \
   TF_WORKSPACE TF_DATA_DIR CLOUDSDK_CORE_LOG_HTTP
+unset "${!TF_VAR_@}" "${!TF_CLI_ARGS@}"
 export TF_IN_AUTOMATION=true TF_INPUT=0
 
 # 1. Who is signing in, and where the project sits.
@@ -244,19 +256,51 @@ if [ -n "$GRANTED" ]; then
   if wait_until rights_work; then say "ok the two rights work"; else say "They do not show yet; trying anyway."; fi
 fi
 
-# 5. The alert addresses are not in the public repository.
+# 5. Who gets the alerts. The file is kept in the Security project's own bucket and nowhere the pipeline or
+# Test can write, because whoever writes it decides who is told.
 SETTINGS=envs/security/owner.auto.tfvars
-if g storage cp --quiet "gs://$TEST_PROJECT-tf-state/settings/test/owner.auto.tfvars" "$WORK/owner.auto.tfvars" \
-  >/dev/null; then
-  mv "$WORK/owner.auto.tfvars" "$SETTINGS"
+STORED="gs://$BUCKET/settings/owner.auto.tfvars"
+ADDRESS_SHAPE='^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'
+only_the_two_addresses() { # file; Terraform would obey any other line in it too
+  py 'import re,sys
+line_shape = r"\s*(security_contact_email|notification_email)\s*=\s*\"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\"\s*"
+names = []
+for line in open(sys.argv[1], encoding="utf-8").read().split("\n"):
+    if not line.strip() or line.lstrip().startswith(("#", "//")):
+        continue
+    match = re.fullmatch(line_shape, line)
+    if not match:
+        sys.exit(1)
+    names.append(match.group(1))
+sys.exit(0 if sorted(names) == ["notification_email", "security_contact_email"] else 1)' "$1" 2>/dev/null
+}
+if g storage ls "$STORED" >/dev/null; then
+  g storage cp --quiet "$STORED" "$WORK/owner.auto.tfvars" >/dev/null \
+    || die_google "could not read the alert settings; run this script again in a few minutes"
+  only_the_two_addresses "$WORK/owner.auto.tfvars" \
+    || die "$STORED must hold exactly the two alert address lines. Nothing from it was used"
 else
-  printf 'Which e-mail address should receive the alerts? '
-  read -r address || address=""
-  say ""
-  [[ $address =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] \
+  # Only "there is no such file" may lead to a new one: any other failure must not replace what is there.
+  grep -q 'matched no objects' "$WORK/gcloud.err" \
+    || die_google "could not look for the alert settings; run this script again in a few minutes"
+  address=""
+  # A robot account's address receives no mail, so it is not offered.
+  if [[ $MEMBER == user:* ]] \
+    && ask "Send security alerts to the address you are signed in with? Type yes, or no to give another:"; then
+    address=$ACCOUNT
+  else
+    printf 'Which e-mail address should receive the alerts? (what you type is not shown) '
+    read -rs address || address=""
+    say ""
+  fi
+  [[ $address =~ $ADDRESS_SHAPE ]] \
     || die "that does not look like an e-mail address (type it without quotes); run this script again"
-  printf 'security_contact_email = "%s"\nnotification_email     = "%s"\n' "$address" "$address" >"$SETTINGS"
+  printf 'security_contact_email = "%s"\nnotification_email     = "%s"\n' "$address" "$address" \
+    >"$WORK/owner.auto.tfvars"
+  g storage cp --quiet "$WORK/owner.auto.tfvars" "$STORED" >/dev/null \
+    || die_google "could not save the alert settings; run this script again in a few minutes"
 fi
+mv -f "$WORK/owner.auto.tfvars" "$SETTINGS"
 chmod 600 "$SETTINGS"
 say "ok the alert settings are in place"
 
@@ -268,10 +312,9 @@ fresh_token() {
 fresh_token
 g org-policies list --folder="$FOLDER" --format=json >"$WORK/rules.json" \
   || die_google "could not read the folder's rules; run this script again in a few minutes"
-TF_VAR_existing_rules=$(py 'import json,sys
+existing_rules=$(py 'import json,sys
 names = [p.get("constraint") or p.get("name", "") for p in json.load(sys.stdin)]
 print(json.dumps(sorted(n.split("/")[-1] for n in names if n)))' <"$WORK/rules.json")
-export TF_VAR_existing_rules TF_VAR_project_number="$NUMBER" TF_VAR_folder_id="$FOLDER" TF_VAR_organization_id="$ORG"
 
 if ! "$TF" -chdir=envs/security init -input=false -lockfile=readonly -backend-config="bucket=$BUCKET" \
   -backend-config="prefix=security" >"$WORK/init.log" 2>&1; then
@@ -280,7 +323,10 @@ if ! "$TF" -chdir=envs/security init -input=false -lockfile=readonly -backend-co
 fi
 say "Planning (nothing is changed by this)..."
 code=0
+# -var beats every settings file, so what was just read from Google is what is used. The saved plan holds them.
 "$TF" -chdir=envs/security plan -input=false -lock-timeout=5m -detailed-exitcode -json -out="$WORK/tfplan" \
+  -var="project_number=$NUMBER" -var="folder_id=$FOLDER" -var="organization_id=$ORG" \
+  -var="existing_rules=$existing_rules" \
   >"$WORK/plan.jsonl" 2>&1 || code=$?
 # 0: nothing to change. 2: there are changes. Anything else is an error.
 if [ "$code" != 0 ] && [ "$code" != 2 ]; then
@@ -288,8 +334,12 @@ if [ "$code" != 0 ] && [ "$code" != 2 ]; then
   die "the plan failed; nothing was changed by Terraform. Run this script again in a few minutes"
 fi
 "$TF" -chdir=envs/security show -json "$WORK/tfplan" >"$WORK/plan.json" 2>/dev/null || die "could not read the plan"
-python3 scripts/plan_check.py "$WORK/plan.json" --summary \
-  || die "the plan breaks a hard rule, so it was not applied"
+set -- # from here the arguments are the deletions that are meant, for the check
+while IFS= read -r address; do
+  [ -z "$address" ] || set -- "$@" --allow-destroy "$address"
+done <<<"$ALLOW"
+python3 scripts/plan_check.py "$WORK/plan.json" --summary "$@" || die "the plan breaks a hard rule, so it was \
+not applied. If a removal marked kept-resource is meant, run again with --allow-destroy and its address"
 say "ok the plan passes the hard rules"
 
 # 7. Apply exactly the plan that was checked.

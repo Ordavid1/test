@@ -79,6 +79,10 @@ if name.startswith("terraform"):
     if words[0] == "show":
         member = "allUsers" if scenario["plan_refused"] else "group:somebody"
         actions = ["create"] if scenario["plan_exit"] == 2 else ["no-op"]
+        if scenario["removes"]:
+            out({"format_version": "1.2", "resource_changes": [{
+                "address": a, "mode": "managed", "type": "google_org_policy_policy", "name": "x",
+                "change": {"actions": ["delete"], "before": {}, "after": None}} for a in scenario["removes"]]})
         out({"format_version": "1.2", "resource_changes": [{
             "address": "google_storage_bucket_iam_member.x", "mode": "managed",
             "type": "google_storage_bucket_iam_member", "name": "x",
@@ -141,10 +145,11 @@ if line.startswith("organizations remove-iam-policy-binding"):
     state.write_text(json.dumps([g for g in grants if g["role"] != option("--role")]))
     out("")
 if line.startswith("storage cp"):
-    if scenario["no_settings"]:
-        fail()
-    Path(args[-2 if args[-1].startswith("--account") else -1]).write_text(
-        'security_contact_email = "%s"\n' % scenario["email"])
+    source, target = [a for a in args[2:] if not a.startswith("--")]
+    if target.startswith("gs://"):
+        (box / "uploaded").write_text(Path(source).read_text())
+    else:
+        Path(target).write_text(scenario["stored"])
     sys.exit(0)
 if line.startswith("org-policies list"):
     out([{"constraint": "constraints/iam.disableServiceAccountKeyCreation"},
@@ -156,6 +161,11 @@ if line.startswith("org-policies describe"):
 if line.startswith("projects list"):
     out("security-519219\ntest-519219")
 if line.startswith("storage ls"):
+    if "/settings/" in args[2]:
+        if scenario["settings_error"]:
+            fail("ERROR: HTTPError 403: " + scenario["email"] + " has no access")
+        if scenario["stored"] is None:
+            fail("ERROR: (gcloud.storage.ls) One or more URLs matched no objects.")
     out("")
 if line.startswith("logging read"):
     out("projects/test-519219/logs/x" if scenario["log_arrived"] else "")
@@ -164,9 +174,10 @@ fail("unexpected gcloud call: " + line)
 
 DEFAULTS = {
     "account": EMAIL, "email": EMAIL, "token": TOKEN, "secret": SECRET, "parent_type": "folder", "billing": True,
-    "bucket_owner": "", "held": [], "remove_fails": False, "no_settings": False, "terraform_version": "1.13.5",
+    "bucket_owner": "", "held": [], "remove_fails": False, "settings_error": False, "removes": [], "terraform_version": "1.13.5",
     "sha": "0" * 64, "plan_exit": 2, "plan_refused": False, "apply_fails": False, "outside": "refused",
-    "locations": ["in:me-west1-locations"], "log_arrived": True, "interrupt": "",
+    "locations": ["in:me-west1-locations"], "log_arrived": True,
+    "stored": 'security_contact_email = "%s"\nnotification_email = "%s"\n' % (ALERTS, ALERTS), "interrupt": "",
     "missing": [], "no_answer": False, "apply_detail": "",
 }
 
@@ -181,6 +192,8 @@ class Run(unittest.TestCase):
         (repo / "envs" / "security").mkdir(parents=True)
         for name in ("owner_apply.sh", "plan_check.py", "tf_log.py"):
             shutil.copy(SCRIPTS / name, repo / "scripts" / name)
+        for name in changes.pop("files", ()):
+            (repo / "envs" / "security" / name).write_text("lock_log_bucket = false\n")
         tools, temporary = box / "bin", box / "tmp"
         tools.mkdir()
         temporary.mkdir()
@@ -194,7 +207,8 @@ class Run(unittest.TestCase):
             (tools / name).chmod(0o755)
         (box / "scenario.json").write_text(json.dumps({**DEFAULTS, **changes}))
         environment = {"PATH": f"{tools}:/usr/bin:/bin", "TB_BOX": str(box), "TB_WAIT_SECONDS": "0",
-                       "TMPDIR": str(temporary), "HOME": str(box), "TF_LOG": "trace"}
+                       "TMPDIR": str(temporary), "HOME": str(box), "TF_LOG": "trace",
+                       "TF_VAR_lock_log_bucket": "false", "TF_CLI_ARGS_show": "-no-color"}
         done = subprocess.run([os.environ.get("TB_TEST_BASH", "bash"), str(repo / "scripts" / "owner_apply.sh"), *arguments], input=answers,
                               env=environment, capture_output=True, text=True, timeout=60,
                               start_new_session=True)
@@ -255,13 +269,16 @@ class Run(unittest.TestCase):
 
     def test_terraform_gets_the_values(self):
         self.run_script()
-        env = self.terraform("plan")[0]["env"]
-        self.assertEqual(json.loads(env["TF_VAR_existing_rules"]),
+        args = self.terraform("plan")[0]["args"]
+        given = dict(a[len("-var="):].split("=", 1) for a in args if a.startswith("-var="))
+        self.assertEqual(json.loads(given.pop("existing_rules")),
                          ["gcp.resourceLocations", "iam.disableServiceAccountKeyCreation"])
-        self.assertEqual((env["TF_VAR_project_number"], env["TF_VAR_folder_id"], env["TF_VAR_organization_id"]),
-                         ("123456789012", "222222222222", "333333333333"))
+        self.assertEqual(given, {"project_number": "123456789012", "folder_id": "222222222222",
+                                 "organization_id": "333333333333"})
+        env = self.terraform("plan")[0]["env"]
         self.assertEqual(env["GOOGLE_OAUTH_ACCESS_TOKEN"], TOKEN)
-        self.assertNotIn("TF_LOG", env)
+        self.assertEqual([k for k in env if k.startswith(("TF_LOG", "TF_VAR", "TF_CLI"))], [])
+        self.assertEqual([a for a in self.terraform("apply")[0]["args"] if a.startswith("-var")], [])
 
     def test_account_option(self):
         other = "second" + "@" + "example.com"
@@ -416,18 +433,103 @@ class Run(unittest.TestCase):
         self.assertEqual(self.code, 0, self.output)
         self.assertEqual([x for x in self.lines("storage buckets create") if "tf-state" in x], [])
 
-    def test_address_is_asked_for(self):
-        self.run_script(answers=f"yes\n{ALERTS}\nyes\n", no_settings=True)
+    def settings(self):
+        return (self.box / "repo" / "envs" / "security" / "owner.auto.tfvars").read_text()
+
+    def assert_test_bucket_not_read(self):
+        for call in self.calls:
+            line = " ".join(call["args"])
+            if "gs://test-519219" in line:
+                self.assertTrue(line.startswith("storage ls gs://test-519219-tf-state --project="), line)
+
+    def test_stored_settings_are_used(self):
+        stored = f'# who is told\n\n// twice\nsecurity_contact_email="{ALERTS}"\r\nnotification_email = "{ALERTS}"\n'
+        self.run_script(stored=stored)
         self.assertEqual(self.code, 0, self.output)
-        text = (self.box / "repo" / "envs" / "security" / "owner.auto.tfvars").read_text()
-        self.assertIn(f'security_contact_email = "{ALERTS}"', text)
-        self.assertIn(f'notification_email     = "{ALERTS}"', text)
+        self.assertEqual(self.settings().replace("\r", ""), stored.replace("\r", ""))
+        self.assertNotIn("signed in with", self.output)
+        self.assertFalse((self.box / "uploaded").exists())
+        self.assert_test_bucket_not_read()
+
+    def test_stored_settings_with_anything_else_stop(self):
+        good = f'security_contact_email = "{ALERTS}"\nnotification_email = "{ALERTS}"\n'
+        for stored in (good + "lock_log_bucket = false\n", good + 'folder_id = "1"\n', good + good,
+                       good.splitlines()[0], good.replace(f'"{ALERTS}"', f'"{ALERTS}" , x = 1', 1),
+                       good.replace(ALERTS, "${var.project_id}", 1), "/*\n" + good + "*/\n", ""):
+            output = self.run_script(stored=stored)
+            self.assertEqual(self.code, 1, stored)
+            self.assertIn("exactly the two alert address lines", output)
+            self.assertEqual(self.terraform("plan"), [])
+            self.assertEqual(self.left_granted(), [])
+
+    def test_yes_uses_the_signed_in_address(self):
+        output = self.run_script(answers="yes\nyes\nyes\n", stored=None)
+        self.assertEqual(self.code, 0, output)
+        self.assertIn("address you are signed in with", output)
+        expected = f'security_contact_email = "{EMAIL}"\nnotification_email     = "{EMAIL}"\n'
+        self.assertEqual((self.box / "uploaded").read_text(), expected)
+        self.assertEqual(self.settings(), expected)
+        upload = self.lines("storage cp")[0]
+        self.assertIn("gs://security-519219-tf-state/settings/owner.auto.tfvars", upload)
+        order = [" ".join(c["args"]) for c in self.calls]
+        self.assertLess(order.index(upload), next(i for i, x in enumerate(order) if " plan " in x))
+        self.assert_test_bucket_not_read()
+
+    def test_another_address_is_typed(self):
+        output = self.run_script(answers=f"yes\nno\n{ALERTS}\nyes\n", stored=None)
+        self.assertEqual(self.code, 0, output)
+        self.assertIn("not shown", output)
+        self.assertIn(f'notification_email     = "{ALERTS}"', (self.box / "uploaded").read_text())
+
+    def test_service_account_is_not_offered(self):
+        robot = "robot" + "@" + "made-up.iam.gserviceaccount.com"
+        output = self.run_script(answers=f"yes\n{ALERTS}\nyes\n", stored=None, account=robot)
+        self.assertEqual(self.code, 0, output)
+        self.assertNotIn("signed in with", output)
+        self.assertNotIn(robot, output)
 
     def test_bad_address(self):
-        self.run_script(answers=f'yes\n"{ALERTS}"\n', no_settings=True)
+        self.run_script(answers=f'yes\nno\n"{ALERTS}"\n', stored=None)
         self.assertEqual(self.code, 1)
         self.assertEqual(self.terraform("plan"), [])
+        self.assertFalse((self.box / "uploaded").exists())
         self.assertEqual(self.left_granted(), [])
+
+    def test_another_error_does_not_replace_the_settings(self):
+        output = self.run_script(settings_error=True)
+        self.assertEqual(self.code, 1)
+        self.assertIn("could not look for the alert settings", output)
+        self.assertNotIn("signed in with", output)
+        self.assertEqual(self.lines("storage cp"), [])
+
+    def test_other_settings_files_are_refused(self):
+        for name in ("zz.auto.tfvars", ".zz.auto.tfvars", "zz.auto.tfvars.json", "terraform.tfvars.json"):
+            output = self.run_script(files=[name])
+            self.assertEqual(self.code, 1, name)
+            self.assertIn("unexpected settings file", output)
+            self.assert_no_change()
+
+    def test_removal_needs_naming(self):
+        removed = ['module.a.google_org_policy_policy.list["gcp.resourceLocations"]',
+                   "module.b.google_org_policy_policy.x[0]"]
+        output = self.run_script(removes=removed)
+        self.assertEqual(self.code, 1)
+        self.assertIn("kept-resource", output)
+        self.assertIn("--allow-destroy", output)
+        self.assertEqual(self.terraform("apply"), [])
+        self.run_script(removes=removed, arguments=("--allow-destroy", removed[0]))
+        self.assertEqual(self.code, 1)
+        output = self.run_script(removes=removed,
+                                 arguments=("--allow-destroy", removed[0], "--allow-destroy", removed[1]))
+        self.assertEqual(self.code, 0, output)
+        self.assertEqual(len(self.terraform("apply")), 1)
+
+    def test_usage(self):
+        for arguments in (("--allow-destroy",), ("--nonsense",)):
+            self.run_script(arguments=arguments)
+            self.assertEqual(self.code, 1)
+            self.assertIn("--allow-destroy", self.output)
+            self.assertEqual(self.calls, [])
 
     def test_bucket_outside_israel_is_made(self):
         output = self.run_script(outside="created")
