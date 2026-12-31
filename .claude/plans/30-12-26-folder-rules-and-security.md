@@ -4,12 +4,14 @@ Or decided on 30 December 2026 that these two come before the real server goes o
 
 | Step | What | State |
 |---|---|---|
-| 1 | Write the rules for the folder and the Security project, test them offline | in this pull request |
-| 2 | Or approves the changes and merges | waits for Or |
-| 3 | Or runs `scripts/owner_apply.sh` in Cloud Shell and answers its questions | waits for 2 |
-| 4 | Read the script's proof lines, and make one harmless change to see the new alert arrive | waits for 3 |
+| 1 | Write the rules for the folder and the Security project, test them offline | done |
+| 2 | Or approves the changes and merges | done, 30 December |
+| 3 | Or runs `scripts/owner_apply.sh` in Cloud Shell and answers its questions | done, 31 December: everything was built |
+| 4 | Read the script's proof lines, and see a new alert arrive | done: rules confirmed on all three projects, Test's log readable in Security, the alert for removing the temporary rights arrived by e-mail |
 | 5 | Lock the log bucket, so that nobody can delete it or shorten the two years. Permanent, own approval | after a few weeks of real logs |
 | 6 | Threat detection (Security Command Center, paid tier) | with the real server |
+
+The first run showed NOT YET for Production: `gcloud` counted the check against the project being checked, and a project with no services switched on refuses that. The script now counts every such check against the Security project.
 
 ## Why it is built this way
 - **The owner applies it, not the pipeline.** The pipeline belongs to Test and can be changed by whoever can write to the repository. If it could touch the Security project, a stolen GitHub login could also delete the traces. So no service account has any right there.
