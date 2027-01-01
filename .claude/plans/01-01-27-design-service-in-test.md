@@ -1,11 +1,11 @@
 # The design service in Test (1 January 2027)
 
-The service (package 0.9.0) goes online in `test-519219` at https://design-test.orda-studio.dev/mcp. Its package, rules
+The service (package 0.9.1) goes online in `test-519219` at https://design-test.orda-studio.dev/mcp. Its package, rules
 and knowledge base stay out of this repository.
 
 | Step | Who | What | State |
 |---|---|---|---|
-| 1 | Claude | Hosting module brought up to 0.9.0, front door on in Test with attack rules on watch, `scripts/owner_service.sh` and its tests | written and tested offline; in review |
+| 1 | Claude | Hosting module brought up to 0.9.1, front door on in Test with attack rules on watch, `scripts/owner_service.sh` and its tests | written and tested offline; in review |
 | 2 | Claude | Merge, once Or approves and the checks pass | waits for 1 |
 | 3 | Or | Make the Google sign-in client (README, "Releasing the server to Test"). Can be left for later: licence keys work without it | waits |
 | 4 | Or | Upload the package zip to Cloud Shell | waits |

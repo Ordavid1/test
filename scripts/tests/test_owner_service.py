@@ -285,7 +285,7 @@ DEFAULTS = {
 # Client id (hidden), then: go on, apply, put online.
 ANSWERS = "\nyes\nyes\nyes\n"
 PACKAGE = {
-    "template-base/pyproject.toml": '[project]\nname = "x"\nversion = "0.9.0"\n',
+    "template-base/pyproject.toml": '[project]\nname = "x"\nversion = "0.9.1"\n',
     "template-base/server/Dockerfile": "FROM scratch\n",
     "template-base/server/requirements.txt": "nothing==1\n",
 }
@@ -303,7 +303,7 @@ class Run(unittest.TestCase):
             shutil.copy(SCRIPTS / name, repo / "scripts" / name)
         self.home = box / "home-of-the-owner"
         self.home.mkdir()
-        self.package(self.home / "template-base-v0.9.0.zip", PACKAGE)
+        self.package(self.home / "template-base-v0.9.1.zip", PACKAGE)
         (box / "tmp").mkdir()
         (box / "bin").mkdir()
 
@@ -419,7 +419,7 @@ class Run(unittest.TestCase):
         self.run_script()
         build = self.lines("build ", "docker")[0].split()
         image = build[build.index("-t") + 1]
-        self.assertRegex(image, r"^me-west1-docker\.pkg\.dev/test-519219/tb-images/brain:v0\.9\.0-\d{14}-\d+$")
+        self.assertRegex(image, r"^me-west1-docker\.pkg\.dev/test-519219/tb-images/brain:v0\.9\.1-\d{14}-\d+$")
         self.assertTrue(self.lines("push", "docker")[0].endswith(image))
         self.assertTrue(build[build.index("-f") + 1].endswith("template-base/server/Dockerfile"))
         self.assertIn(f"--image=me-west1-docker.pkg.dev/test-519219/tb-images/brain@{DIGEST}",
@@ -631,10 +631,10 @@ class Run(unittest.TestCase):
         self.assertIn("Warning: could not read the organisation rule", output)
 
     def test_packages_that_are_refused(self):
-        zip_file = self.home / "template-base-v0.9.0.zip"
-        old = {**PACKAGE, "template-base/pyproject.toml": '[project]\nversion = "0.8.9"\n'}
+        zip_file = self.home / "template-base-v0.9.1.zip"
+        old = {**PACKAGE, "template-base/pyproject.toml": '[project]\nversion = "0.9.0"\n'}
         bare = {"template-base/pyproject.toml": PACKAGE["template-base/pyproject.toml"]}
-        for files, link, words in ((old, None, "0.9.0 or newer is needed"), (bare, None, "not the service's package"),
+        for files, link, words in ((old, None, "0.9.1 or newer is needed"), (bare, None, "not the service's package"),
                                    ({**PACKAGE, "../outside": "x"}, None, "leads outside"),
                                    ({**PACKAGE, "/tmp/outside": "x"}, None, "leads outside"),
                                    (PACKAGE, "template-base/link", "leads outside")):
@@ -650,12 +650,12 @@ class Run(unittest.TestCase):
     def test_newest_package_or_the_one_named(self):
         newer = self.home / "template-base-v0.10.0.zip"
         self.package(newer, {**PACKAGE, "template-base/pyproject.toml": '[project]\nversion = "0.10.0"\n'})
-        os.utime(self.home / "template-base-v0.9.0.zip", (1, 1))
+        os.utime(self.home / "template-base-v0.9.1.zip", (1, 1))
         self.assertIn("the package is version 0.10.0", self.run_script())
-        self.assertIn("the package is version 0.9.0",
-                      self.run_script(answers="\nyes\nyes\n", arguments=("template-base-v0.9.0.zip",)))
+        self.assertIn("the package is version 0.9.1",
+                      self.run_script(answers="\nyes\nyes\n", arguments=("template-base-v0.9.1.zip",)))
         newer.unlink()
-        (self.home / "template-base-v0.9.0.zip").unlink()
+        (self.home / "template-base-v0.9.1.zip").unlink()
         self.assertIn("there is no ~/template-base-v*.zip", self.run_script())
 
     def test_usage(self):
