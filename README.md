@@ -8,8 +8,9 @@ Google Cloud for one small rules-only service, in me-west1 only, with no service
 - `modules/brain-hosting`: the server team's own Terraform for the signing key (HSM, P-384), the shared bucket
   `<project_id>-brain-state`, the licence records bucket `<project_id>-brain-records` and the service's grants on
   them. Their Terraform files are copied unchanged, so a newer version is dropped in over them; only `platform_wiring.tf` is
-  ours. The shared bucket keeps no old versions and no deleted files, on purpose: its handbook lives with the
-  server's code.
+  ours. In their tests, made-up values that looked like Google credentials are plain words here, because GitHub
+  refuses a push that holds them. The shared bucket keeps no old versions and no deleted files, on purpose: its
+  handbook lives with the server's code.
 - The other folders in `modules/` are copied from the template base (`kms`, `storage-bucket` and `run-service`
   gained a few read-only outputs, so that tests can see the wiring).
 - `modules/security`: the Security project and the rules on the folder that holds the three projects. One home for
