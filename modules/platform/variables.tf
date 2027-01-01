@@ -114,6 +114,18 @@ variable "domain" {
   }
 }
 
+variable "waf_preview" {
+  description = "True makes the front door's web attack rules only record what they would block. The flood limit still blocks."
+  type        = bool
+  default     = false
+}
+
+variable "google_client_id" {
+  description = "The id of the Google client behind the sign-in page's Google button. Empty means licence keys only. An id, not a secret."
+  type        = string
+  default     = ""
+}
+
 variable "github_repository" {
   description = "owner/name of the repository whose pipeline may deploy. Null builds no pipeline sign-in."
   type        = string

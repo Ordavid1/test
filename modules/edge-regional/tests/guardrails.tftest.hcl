@@ -69,6 +69,34 @@ run "the_attack_rules_are_read_before_the_rate_limit" {
   }
 }
 
+run "the_attack_rules_can_watch_while_the_flood_limit_stays_on" {
+  command = plan
+  variables {
+    waf_preview = true
+  }
+
+  assert {
+    condition     = alltrue([for rule in values(google_compute_region_security_policy_rule.waf) : rule.preview == true])
+    error_message = "Every web attack rule only records."
+  }
+  assert {
+    condition     = google_compute_region_security_policy_rule.rate_limit.preview == false && google_compute_region_security_policy_rule.rate_limit.action == "throttle"
+    error_message = "The flood limit still blocks."
+  }
+}
+
+run "the_flood_limit_can_be_put_on_watch_by_itself" {
+  command = plan
+  variables {
+    rate_limit_preview = true
+  }
+
+  assert {
+    condition     = google_compute_region_security_policy_rule.rate_limit.preview == true && alltrue([for rule in values(google_compute_region_security_policy_rule.waf) : rule.preview == false])
+    error_message = "Only the flood limit records; the attack rules block."
+  }
+}
+
 run "the_certificate_names_follow_the_domain" {
   command = plan
   variables {

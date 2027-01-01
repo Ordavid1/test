@@ -8,6 +8,9 @@ module "platform" {
   image                  = var.image
   front_door_enabled     = var.front_door_enabled
   domain                 = var.domain
+  waf_preview            = var.waf_preview
+  google_client_id       = var.google_client_id
+  licence_record_writers = var.licence_record_writers
   github_repository      = var.github_repository
   github_repository_id   = var.github_repository_id
   guardrails_enabled     = var.guardrails_enabled

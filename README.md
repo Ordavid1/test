@@ -74,6 +74,34 @@ project. It can be run again at any time, and then continues where it stopped.
 Who gets the alerts is asked once and kept in the Security project's own bucket, never read from Test: whoever
 decides that decides who is warned.
 
+## Releasing the server to Test
+
+The server's package is not in this repository. The owner has it as a zip and releases it with their own sign-in,
+the first time and for every later version. The address is https://design-test.orda-studio.dev/mcp.
+
+Once, before the first release, if people should sign in with Google: in the Google Cloud console of the Test
+project, under "Google Auth Platform", describe the service, choose the audience "Internal" (only accounts of
+`orda-studio.dev` can sign in) and ask for the scopes `openid` and `email` only. Buyers' own Google accounts will
+need "External", which is a decision for Production. Then make a client of the type "Web application" with the one
+redirect address `https://design-test.orda-studio.dev/sign-in/google`. The script asks for its id. The client's secret
+is not used; do not store it anywhere. Without a client, people sign in with their licence key only.
+
+Every release: upload the zip to [Cloud Shell](https://shell.cloud.google.com) (its home folder) and run:
+
+    git clone -q https://github.com/Ordavid1/test tb; cd tb && git fetch -q && git checkout -q COMMIT && bash scripts/owner_service.sh
+
+COMMIT is the reviewed commit that was merged. The script takes the newest `~/template-base-v*.zip`, or the path
+given to it. It checks first and builds the image before anything changes. Then it asks before each change: it saves
+the settings, plans and applies `envs/test` (after `plan_check.py`), pushes the image, puts that exact image online
+and makes sure a later apply keeps it. On the first release it also makes one paid licence under the owner's
+address; the key goes into a file in the home folder that only the owner can read, never onto the screen. At the
+end it prints what to send us: the DNS records, the public half of the signing key and the address. It can be run
+again at any time.
+
+The Google client id and who may write licence records are settings, not code: the script keeps them in
+`gs://test-519219-tf-state/settings/test/owner.auto.tfvars`, beside the alert addresses. The web attack rules only
+record for now (`waf_preview = true`); the per-address flood limit blocks from the start.
+
 ## Check
 
 The checks need Terraform 1.11 or newer (the tests use `override_during`); run with 1.13.5.

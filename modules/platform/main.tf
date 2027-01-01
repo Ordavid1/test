@@ -93,6 +93,8 @@ module "brain_hosting" {
   signing_key_ring_id = google_kms_key_ring.signing.id
   storage_kms_key_id  = module.kms.key_ids["storage"] # waits for Cloud Storage's own grant on the key
   record_writers      = var.licence_record_writers
+  google_client_id    = var.google_client_id
+  free_accounts       = false # opens the service to everybody; not switched on without a decision
 }
 
 # The hosting module reads the public half of the signing key on every plan, and the pipeline's viewer role on keys
@@ -134,8 +136,13 @@ module "brain" {
   min_instances = var.min_instances
   max_instances = var.max_instances
 
-  # The hosting module's names come last, so that service_env cannot point the service somewhere else.
-  env = merge(var.service_env, module.brain_hosting.service_env)
+  # The platform's and the hosting module's names come last, so that service_env cannot point the service
+  # somewhere else. With the front door on, the address the service calls its own is the domain in front of it.
+  env = merge(
+    var.service_env,
+    var.front_door_enabled ? { TB_PUBLIC_URL = "https://${coalesce(var.domain, "unset.invalid")}" } : {},
+    module.brain_hosting.service_env,
+  )
 
   deployer_member = local.deployer_member
   applier_member  = local.applier_member
@@ -163,6 +170,7 @@ module "edge" {
   proxy_subnetwork_id = module.network.proxy_subnetwork_id
   cloud_run_service   = module.brain.service_name
   min_tls_version     = "TLS_1_2"
+  waf_preview         = var.waf_preview # the attack rules only; the flood limit always blocks
 }
 
 module "cicd" {

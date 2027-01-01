@@ -174,6 +174,10 @@ run "everything_on" {
     error_message = "Public means through the load balancer only."
   }
   assert {
+    condition     = module.brain.env["TB_PUBLIC_URL"] == "https://brain.example.co.il"
+    error_message = "With the front door on, the service's own address is the domain."
+  }
+  assert {
     condition     = jsonencode(module.tf_state.object_viewers) == jsonencode({ planner = "serviceAccount:tb-planner@example-project-il.iam.gserviceaccount.com", applier = "serviceAccount:tb-applier@example-project-il.iam.gserviceaccount.com" })
     error_message = "The pipeline, and not the service, reads the Terraform state."
   }
@@ -239,6 +243,39 @@ run "the_service_is_given_the_hosting_names_and_service_env_cannot_change_them" 
   assert {
     condition     = output.signing_key_version == "the-key-version" && output.signing_public_key_pem == "the-public-key" && output.state_bucket == "the-state-bucket" && output.records_bucket == "the-records-bucket"
     error_message = "The key version, its public half and both bucket names come out."
+  }
+}
+
+run "with_the_front_door_the_domain_is_the_address_and_service_env_cannot_change_it" {
+  command = plan
+  variables {
+    front_door_enabled = true
+    domain             = "brain.example.co.il"
+    google_client_id   = "made-up-client.apps.googleusercontent.com"
+    service_env = {
+      TB_PUBLIC_URL       = "https://elsewhere.example.com"
+      TB_STATE_BUCKET     = "another-bucket"
+      TB_FREE_ACCOUNTS    = "on"
+      TB_GOOGLE_CLIENT_ID = "another-made-up-client.apps.googleusercontent.com"
+    }
+  }
+
+  assert {
+    condition     = module.brain.env["TB_PUBLIC_URL"] == "https://brain.example.co.il" && module.brain.env["TB_STATE_BUCKET"] == "example-project-il-brain-state"
+    error_message = "The domain and the bucket are the platform's, whatever service_env says."
+  }
+  assert {
+    condition     = module.brain.env["TB_FREE_ACCOUNTS"] == "off" && module.brain.env["TB_GOOGLE_CLIENT_ID"] == "made-up-client.apps.googleusercontent.com"
+    error_message = "Free accounts stay off and the Google client is the one given to the platform."
+  }
+}
+
+run "without_the_front_door_no_address_is_made_up" {
+  command = plan
+
+  assert {
+    condition     = !contains(keys(module.brain.env), "TB_PUBLIC_URL") && !contains(keys(module.brain.env), "TB_GOOGLE_CLIENT_ID")
+    error_message = "Neither setting appears unless there is something to say."
   }
 }
 

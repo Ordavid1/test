@@ -8,8 +8,13 @@
 locals {
   forbidden_members = ["allUsers", "allAuthenticatedUsers"]
 
-  # Names the service's code uses inside the state bucket. Only these two are short-lived.
-  short_lived_prefixes = ["tickets/", "start-up/"]
+  # Names the service's code uses inside the state bucket that are of no use after a day.
+  short_lived_prefixes = ["tickets/", "start-up/", "codes/"]
+
+  # A connection from Claude or ChatGPT ends when it was not used for 90 days. Each renewal writes it anew, so its
+  # age here is the time since it was last renewed.
+  connection_prefixes = ["grants/"]
+  connection_days     = 91
 }
 
 # ------------------------------------------------------------------ the signing key
@@ -55,9 +60,10 @@ resource "google_kms_crypto_key_iam_member" "read_public_key" {
 
 # ------------------------------------------------------------------ what the copies of the service share
 
-# Calls counted per licence, free previews counted per account, and designs waiting to be collected. Nothing here
-# is worth recovering: a lost count starts again and a lost design is asked for again. So nothing is kept once
-# it is removed. No old versions, no period in which a removed object can be brought back.
+# Calls counted per licence, free previews counted per account, designs waiting to be collected, and who is signed in
+# from Claude or ChatGPT (hashes only). Nothing here is worth recovering: a lost count starts again, a lost design is
+# asked for again, and a lost connection is signed in again. So nothing is kept once it is removed. No old versions,
+# no period in which a removed object can be brought back: an ended connection must not come back either.
 resource "google_storage_bucket" "state" {
   project  = var.project_id
   name     = "${var.name_prefix}-brain-state"
@@ -81,12 +87,24 @@ resource "google_storage_bucket" "state" {
     retention_duration_seconds = 0
   }
 
-  # A design nobody collected, and what a start-up check left behind when a copy stopped in the middle of it.
+  # A design nobody collected, a used or forgotten sign-in code, and what a start-up check left behind when a copy
+  # stopped in the middle of it.
   # The counts under limits/ and previews/ are never removed by a rule.
   lifecycle_rule {
     condition {
       age            = 1
       matches_prefix = local.short_lived_prefixes
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
+  # A connection nobody used for so long that the service refuses it anyway.
+  lifecycle_rule {
+    condition {
+      age            = local.connection_days
+      matches_prefix = local.connection_prefixes
     }
     action {
       type = "Delete"

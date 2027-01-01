@@ -74,7 +74,7 @@ resource "google_compute_region_security_policy_rule" "rate_limit" {
   description     = "One address may not flood the app."
   priority        = 3000
   action          = "throttle"
-  preview         = var.waf_preview
+  preview         = var.rate_limit_preview
 
   match {
     versioned_expr = "SRC_IPS_V1"

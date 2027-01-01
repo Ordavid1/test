@@ -88,12 +88,12 @@ run "the_shared_bucket_keeps_nothing_that_was_removed" {
   }
 }
 
-run "only_uncollected_designs_and_start_up_checks_are_cleared_away" {
+run "only_what_is_of_no_use_any_more_is_cleared_away" {
   command = plan
 
   assert {
-    condition     = length(google_storage_bucket.state.lifecycle_rule) == 1
-    error_message = "One rule. The counts are never removed by a rule."
+    condition     = length(google_storage_bucket.state.lifecycle_rule) == 2
+    error_message = "Two rules. The counts are never removed by a rule."
   }
   assert {
     condition     = one(google_storage_bucket.state.lifecycle_rule[0].action).type == "Delete"
@@ -104,8 +104,16 @@ run "only_uncollected_designs_and_start_up_checks_are_cleared_away" {
     error_message = "After one day, the shortest time Google offers."
   }
   assert {
-    condition     = toset(one(google_storage_bucket.state.lifecycle_rule[0].condition).matches_prefix) == toset(["tickets/", "start-up/"])
-    error_message = "Only what is under tickets/ and start-up/."
+    condition     = toset(one(google_storage_bucket.state.lifecycle_rule[0].condition).matches_prefix) == toset(["tickets/", "start-up/", "codes/"])
+    error_message = "Only what is under tickets/, start-up/ and codes/."
+  }
+  assert {
+    condition     = one(google_storage_bucket.state.lifecycle_rule[1].action).type == "Delete" && one(google_storage_bucket.state.lifecycle_rule[1].condition).age == 91
+    error_message = "A connection ends after 90 days without use, so it is removed after 91."
+  }
+  assert {
+    condition     = toset(one(google_storage_bucket.state.lifecycle_rule[1].condition).matches_prefix) == toset(["grants/"])
+    error_message = "Only connections wait that long."
   }
 }
 
@@ -153,12 +161,16 @@ run "licence_records_stay_recoverable_and_the_service_only_reads_them" {
   }
 }
 
-run "the_service_is_given_three_names_the_key_level_and_no_secret" {
+run "the_service_is_given_names_and_levels_and_no_secret" {
   command = plan
 
   assert {
-    condition     = toset(keys(output.service_env)) == toset(["TB_SIGNING_KMS_KEY", "TB_SIGNING_PROTECTION", "TB_STATE_BUCKET", "TB_RECORDS_BUCKET"])
-    error_message = "Four settings, and none of them a secret."
+    condition     = toset(keys(output.service_env)) == toset(["TB_SIGNING_KMS_KEY", "TB_SIGNING_PROTECTION", "TB_STATE_BUCKET", "TB_RECORDS_BUCKET", "TB_FREE_ACCOUNTS"])
+    error_message = "Five settings, and none of them a secret."
+  }
+  assert {
+    condition     = output.service_env["TB_FREE_ACCOUNTS"] == "off"
+    error_message = "Nobody gets a free account unless the vendor switches that on, and it is always said."
   }
   assert {
     condition     = output.service_env["TB_SIGNING_PROTECTION"] == "HSM"
@@ -184,6 +196,36 @@ run "a_test_copy_may_use_a_software_key_and_the_service_is_told" {
     condition     = output.service_env["TB_SIGNING_PROTECTION"] == "SOFTWARE"
     error_message = "The service refuses a key whose level it was not told about, so the setting goes with it."
   }
+}
+
+run "the_google_button_and_the_services_name_reach_the_service_when_they_are_given" {
+  command = plan
+  variables {
+    google_client_id = "made-up-client.apps.googleusercontent.com"
+    free_accounts    = true
+    service_name     = "Example Security"
+  }
+
+  assert {
+    condition     = output.service_env["TB_GOOGLE_CLIENT_ID"] == "made-up-client.apps.googleusercontent.com" && output.service_env["TB_FREE_ACCOUNTS"] == "on" && output.service_env["TB_SERVICE_NAME"] == "Example Security"
+    error_message = "What the sign-in page needs is handed over with the rest."
+  }
+}
+
+run "refuses_free_accounts_without_google" {
+  command = plan
+  variables {
+    free_accounts = true
+  }
+  expect_failures = [var.free_accounts]
+}
+
+run "refuses_anything_but_a_client_id_as_the_google_client" {
+  command = plan
+  variables {
+    google_client_id = "a-client-secret-is-not-an-id"
+  }
+  expect_failures = [var.google_client_id]
 }
 
 run "refuses_a_bucket_region_outside_the_home_regions" {
