@@ -100,7 +100,9 @@ end it prints what to send us: the DNS records, the public half of the signing k
 again at any time.
 
 The Google client id and who may write licence records are settings, not code: the script keeps them in
-`gs://test-519219-tf-state/settings/test/owner.auto.tfvars`, beside the alert addresses. The web attack rules only
+`gs://test-519219-tf-state/settings/test/owner.auto.tfvars`, beside the alert addresses. The script does not
+ask for the client id again once it is stored: to replace a wrong one, edit the `google_client_id` line in that file
+(or delete the line, and the script asks again), then run the script. The web attack rules only
 record for now (`waf_preview = true`); the per-address flood limit blocks from the start.
 
 ## Check

@@ -135,6 +135,13 @@ if name == "unzip":
 
 if name == "docker":
     words = args[2:] if args[0] == "--config" else args
+    keep("engines.json", kept("engines.json", []) + [[words[0], os.environ.get("DOCKER_HOST", ""),
+                                                       os.environ.get("DOCKER_CONTEXT", "")]])
+    if words[0] == "context":
+        # The private folder knows no contexts: only the user's own settings do.
+        if args[0] == "--config" or not scenario["context_host"]:
+            fail("context not found")
+        out(scenario["context_host"])
     if words[0] == "info":
         if scenario["docker_down"]:
             fail("Cannot connect to the Docker daemon")
@@ -246,16 +253,23 @@ if "get-iam-policy" in args:
                       for g in grants]})
 if line.startswith("artifacts docker images describe"):
     out(scenario["digest"])
-if line.startswith("run services update"):
+if line.startswith("run services update "):
     if scenario["deploy_fails"]:
         fail("ERROR: Revision failed to start for " + scenario["email"])
     keep("deployed.json", option("--image"))
     out()
+if line.startswith("run services update-traffic"):
+    if not scenario["stays_pinned"]:
+        (box / "routed").write_text("latest")
+    out()
 if line.startswith("run services describe"):
     ready = "brain-00001" if scenario["not_ready"] else "brain-00002"
+    pinned = scenario["pinned"] and not (box / "routed").exists()
+    serving = ({"revisionName": "brain-00001", "percent": 100} if pinned
+               else {"revisionName": ready, "percent": 100, "latestRevision": True})
     out({"spec": {"template": {"spec": {"containers": [{"image": kept("deployed.json", "placeholder")}]}}},
          "status": {"latestCreatedRevisionName": "brain-00002", "latestReadyRevisionName": ready,
-                    "conditions": [{"type": "Ready", "status": "True"}]}})
+                    "conditions": [{"type": "Ready", "status": "True"}], "traffic": [serving]}})
 fail("unexpected gcloud call: " + line)
 '''
 
@@ -265,7 +279,8 @@ DEFAULTS = {
     "build_fails": False, "push_fails": False, "pip_fails": False, "plan_fails": False, "plan_refused": False,
     "apply_fails": False, "deploy_fails": False, "not_ready": False, "apply_would_revert": False,
     "admin_refused": False, "address_taken": False, "remove_fails": False, "missing": [], "no_answer": False,
-    "terraform_version": "1.13.5", "sha": "0" * 64, "interrupt": "",
+    "terraform_version": "1.13.5", "sha": "0" * 64, "interrupt": "", "pinned": False, "stays_pinned": False,
+    "context_host": "",
 }
 # Client id (hidden), then: go on, apply, put online.
 ANSWERS = "\nyes\nyes\nyes\n"
@@ -313,11 +328,12 @@ class Run(unittest.TestCase):
             (tools / name).write_text(source.replace('if name == "pip":', 'if name in ("pip", "pip.stub"):'))
             (tools / name).chmod(0o755)
         (box / "scenario.json").write_text(json.dumps({**DEFAULTS, **changes}))
-        (box / "calls.jsonl").unlink(missing_ok=True)
+        for stale in ("calls.jsonl", "engines.json", "routed"):
+            (box / stale).unlink(missing_ok=True)
         environment = {"PATH": f"{tools}:/usr/bin:/bin", "TB_BOX": str(box), "TB_WAIT_SECONDS": "0",
                        "TMPDIR": str(box / "tmp"), "HOME": str(self.home), "TF_LOG": "trace",
                        "TF_VAR_waf_preview": "false", "TF_CLI_ARGS_show": "-no-color",
-                       "GOOGLE_APPLICATION_CREDENTIALS": "/somebody/else.key"}
+                       "GOOGLE_APPLICATION_CREDENTIALS": "/somebody/else.key", **changes.pop("environment", {})}
         done = subprocess.run(
             [os.environ.get("TB_TEST_BASH", "bash"), str(self.repo / "scripts" / "owner_service.sh"), *arguments],
             input=answers, env=environment, capture_output=True, text=True, timeout=60, start_new_session=True,
@@ -451,7 +467,7 @@ class Run(unittest.TestCase):
         self.assertEqual(len(self.lines("add-address", "venv-python")), 1)
         self.assertEqual([k.read_text() for k in self.keys()], [KEY + "\n"])
         self.assertEqual(self.terraform("apply"), [])
-        self.assertEqual(len(self.lines("run services update")), 1)
+        self.assertEqual(len(self.lines("run services update brain")), 1)
         # Nothing new to save the second time.
         self.assertEqual(self.uploads(), [])
 
@@ -489,7 +505,53 @@ class Run(unittest.TestCase):
         self.assertEqual(self.keys(), [])
         self.assertIn("PASTE BACK: END", output)
 
+    def test_pinned_traffic_is_moved_to_the_new_version(self):
+        output = self.run_script(pinned=True)
+        self.assertEqual(self.code, 0, output)
+        self.assertIn("serves every visitor", output)
+        [line] = self.lines("run services update-traffic brain")
+        for part in ("--to-latest", "--region=me-west1", "--project=test-519219"):
+            self.assertIn(part, line)
+        everything = [" ".join(c["args"]) for c in self.calls]
+        self.assertLess(next(i for i, x in enumerate(everything) if x.startswith("run services update brain")),
+                        everything.index(line))
+
+    def test_a_version_that_serves_nobody_is_not_reported_online(self):
+        output = self.run_script(pinned=True, stays_pinned=True)
+        self.assertEqual(self.code, 1)
+        self.assertIn("serving every visitor", output)
+        self.assertNotIn("is ready, runs this image", output)
+
+    def engines(self, verb):
+        return [(host, context) for word, host, context in json.loads((self.box / "engines.json").read_text())
+                if word == verb]
+
+    def test_the_push_uses_the_same_engine_as_the_build(self):
+        colima = "unix:///somewhere/colima.sock"
+        self.run_script(context_host=colima)
+        self.assertEqual(self.code, 0, self.output)
+        self.assertEqual(self.engines("build"), [("", "")])
+        for verb in ("login", "push"):
+            self.assertEqual(self.engines(verb), [(colima, "")], verb)
+        # A named context wins over DOCKER_HOST, so it is the one to follow.
+        self.run_script(answers="\nyes\nyes\n", context_host=colima,
+                        environment={"DOCKER_CONTEXT": "colima", "DOCKER_HOST": "unix:///another.sock"})
+        self.assertEqual(self.engines("push"), [(colima, "")])
+
+    def test_a_docker_host_already_set_is_kept(self):
+        self.run_script(context_host="unix:///not-this-one.sock", environment={"DOCKER_HOST": "unix:///mine.sock"})
+        self.assertEqual(self.engines("push"), [("unix:///mine.sock", "")])
+        self.assertEqual(self.engines("context"), [])
+
     # ------------------------------------------------------------------ settings
+
+    def test_adding_the_account_is_said_before_the_yes(self):
+        told = "Your account is also added, for good, to those who may write licence records"
+        output = self.run_script(answers="\nno\n")
+        self.assertLess(output.index(told), output.index("Type yes to go on"))
+        output = self.run_script(answers=f"{CLIENT}\nyes\nyes\nyes\n")
+        self.assertIn(told, output)
+        self.assertNotIn(told, self.run_script(answers="yes\nyes\n"))
 
     def test_settings_keep_what_is_there_and_add_the_writer_and_the_client(self):
         self.run_script(answers=f"{CLIENT}\nyes\nyes\nyes\n")
@@ -531,6 +593,8 @@ class Run(unittest.TestCase):
     def test_missing_settings_file(self):
         output = self.run_script(stored=None)
         self.assertIn("two alert addresses", output)
+        self.assertIn("may not read it", output)
+        self.assertIn("not there yet", output)
         self.assert_no_change()
 
     def test_a_secret_pasted_as_client_id(self):

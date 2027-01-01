@@ -274,10 +274,13 @@ say "ok this sign-in has, or may give itself, the rights that are needed"
 
 # 2. Settings: read now, saved after the build.
 g storage ls "$STORED" >/dev/null \
-  || die_google "cannot find $STORED, which holds the two alert addresses. It is made when the platform is first set up"
+  || die_google "cannot read $STORED, which holds the two alert addresses. Either this sign-in may not read it \
+(sign in as the project's owner), or the file is not there yet (it is made when the platform is first set up)"
 g storage cp --quiet "$STORED" "$WORK/stored.tfvars" >/dev/null \
   || die_google "could not read the settings; run this script again in a few minutes"
-settings() { # source, target, client id to add ("" for none). Prints "ask" when no client id is stored.
+# source, target, client id to add ("" for none). Prints "writer" when it adds the account to those who write licence
+# records, and "ask" when no client id is stored.
+settings() {
   TB_MEMBER="$MEMBER" TB_CLIENT="$3" python3 -I -c 'import os,re,sys
 source, target = sys.argv[1:]
 member, client = os.environ["TB_MEMBER"], os.environ["TB_CLIENT"]
@@ -310,6 +313,7 @@ if member.lower() not in [value.lower() for _, value in held]:
         count += 1
         name = "owner%d" % count
     held.append((name, member))
+    print("writer")
     new = "licence_record_writers = { %s }" % ", ".join("%s = \"%s\"" % pair for pair in held)
     if at is None:
         lines.append(new)
@@ -325,7 +329,9 @@ open(target, "w", encoding="utf-8").write("\n".join(lines) + "\n")' "$1" "$2"
 refused="$STORED holds a line that is not one of the four this script knows, or lacks an alert address. Nothing from \
 it was used"
 answer=$(settings "$WORK/stored.tfvars" "$WORK/owner.auto.tfvars" "" 2>/dev/null) || die "$refused"
-if [ "$answer" = ask ]; then
+adding=""
+case "$answer" in *writer*) adding=1 ;; esac
+if [[ $answer == *ask* ]]; then
   say "The sign-in page can offer \"Continue with Google\" once there is a Google client (see the README)."
   printf 'Paste its client id, or press Enter for licence keys only (what you paste is not shown): '
   client=""
@@ -381,6 +387,8 @@ say "ok the licence tool is ready"
 
 # 5. The first changes, after one question.
 say "Next: save the settings in the state bucket and let Terraform compare what exists with the code."
+[ -z "$adding" ] \
+  || say "Your account is also added, for good, to those who may write licence records (licence_record_writers)."
 [ -z "$needed$acts" ] \
   || say "Your own account also gets these rights for one hour:$needed${acts:+ roles/iam.serviceAccountUser}"
 ask "Type yes to go on:" || die "you did not say yes, so nothing was changed"
@@ -466,6 +474,15 @@ fi
 # 8. Put this version online, by its digest.
 ask "Type yes to put version $VERSION online:" || die "you did not say yes, so the version online was not changed"
 token=$(g auth print-access-token) || die_google "could not get a sign-in token"
+# The private settings folder below would also drop the chosen Docker context (Colima and the like), so the engine
+# that built the image is named first. DOCKER_CONTEXT, where set, wins over DOCKER_HOST.
+if [ -n "${DOCKER_CONTEXT:-}" ] || [ -z "${DOCKER_HOST:-}" ]; then
+  engine=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null) || engine=""
+  if [ -n "$engine" ]; then
+    export DOCKER_HOST="$engine"
+    unset DOCKER_CONTEXT
+  fi
+fi
 # The sign-in to the registry is kept in the private folder, which is removed at the end.
 printf '%s' "$token" | docker --config "$WORK/docker" login -u oauth2accesstoken --password-stdin \
   "https://$REGISTRY" >"$WORK/login.log" 2>&1 || die_log "$WORK/login.log" "could not sign in to the image registry"
@@ -480,6 +497,9 @@ g run services update "$SERVICE" --image="$REPOSITORY@$DIGEST" --region="$REGION
   --format=none >/dev/null \
   || die_google "the new version did not start. The version before it keeps answering. The reason is in the \
 service's log in the console (Cloud Run, $SERVICE, Logs)"
+# Traffic pinned to an older revision, as a roll-back in the console leaves it, stays there through the update.
+g run services update-traffic "$SERVICE" --to-latest --region="$REGION" --project="$PROJECT" --format=none >/dev/null \
+  || die_google "the new version is there but visitors could not be sent to it. Run this script again"
 ready() {
   g run services describe "$SERVICE" --region="$REGION" --project="$PROJECT" --format=json >"$WORK/service.json" \
     || return 1
@@ -487,7 +507,10 @@ ready() {
 s = json.load(sys.stdin)
 status = s.get("status", {})
 containers = s.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [{}])
+serving = sum(t.get("percent", 0) for t in status.get("traffic", [])
+              if t.get("revisionName") == status.get("latestReadyRevisionName"))
 good = (containers[0].get("image") == sys.argv[1]
+        and serving == 100
         and status.get("latestReadyRevisionName")
         and status.get("latestReadyRevisionName") == status.get("latestCreatedRevisionName")
         and any(c.get("type") == "Ready" and c.get("status") == "True" for c in status.get("conditions", [])))
@@ -496,8 +519,9 @@ if good:
 sys.exit(0 if good else 1)' "$REPOSITORY@$DIGEST" <"$WORK/service.json" >"$WORK/revision" 2>/dev/null
 }
 DEADLINE=$((SECONDS + WAIT))
-wait_until ready || die "Cloud Run does not report the new revision as ready. Look at the service's log in the console"
-proven "revision $(cat "$WORK/revision") is ready and runs this image"
+wait_until ready || die "Cloud Run does not report the new revision as ready and serving every visitor. Look at \
+the service in the console (Revisions, and Logs)"
+proven "revision $(cat "$WORK/revision") is ready, runs this image and serves every visitor"
 
 # Terraform owns the shape of the service, not the version in it. Plan once more to see that this holds.
 fresh_token

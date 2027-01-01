@@ -253,10 +253,8 @@ run "with_the_front_door_the_domain_is_the_address_and_service_env_cannot_change
     domain             = "brain.example.co.il"
     google_client_id   = "made-up-client.apps.googleusercontent.com"
     service_env = {
-      TB_PUBLIC_URL       = "https://elsewhere.example.com"
-      TB_STATE_BUCKET     = "another-bucket"
-      TB_FREE_ACCOUNTS    = "on"
-      TB_GOOGLE_CLIENT_ID = "another-made-up-client.apps.googleusercontent.com"
+      TB_PUBLIC_URL   = "https://elsewhere.example.com"
+      TB_STATE_BUCKET = "another-bucket"
     }
   }
 
@@ -311,6 +309,30 @@ run "service_env_cannot_loosen_the_signing_check" {
   command = plan
   variables {
     service_env = { TB_SIGNING_PROTECTION = "SOFTWARE" }
+  }
+  expect_failures = [var.service_env]
+}
+
+run "service_env_cannot_set_the_google_client" {
+  command = plan
+  variables {
+    service_env = { TB_GOOGLE_CLIENT_ID = "made-up-client.apps.googleusercontent.com" }
+  }
+  expect_failures = [var.service_env]
+}
+
+run "service_env_cannot_name_the_service" {
+  command = plan
+  variables {
+    service_env = { TB_SERVICE_NAME = "Another name" }
+  }
+  expect_failures = [var.service_env]
+}
+
+run "service_env_cannot_open_free_accounts" {
+  command = plan
+  variables {
+    service_env = { TB_FREE_ACCOUNTS = "on" }
   }
   expect_failures = [var.service_env]
 }

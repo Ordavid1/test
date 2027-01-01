@@ -79,6 +79,12 @@ variable "service_env" {
     condition     = !contains(keys(var.service_env), "TB_SIGNING_PROTECTION")
     error_message = "TB_SIGNING_PROTECTION tells the service to accept a signing key outside the security hardware. Only the hosting module may set it."
   }
+
+  # Left out by the hosting module when the platform gives none, so the merge order alone would let them through.
+  validation {
+    condition     = length(setintersection(keys(var.service_env), ["TB_GOOGLE_CLIENT_ID", "TB_SERVICE_NAME", "TB_FREE_ACCOUNTS"])) == 0
+    error_message = "TB_GOOGLE_CLIENT_ID, TB_SERVICE_NAME and TB_FREE_ACCOUNTS are set by the hosting module, which checks them. Use the platform's own inputs."
+  }
 }
 
 variable "licence_record_writers" {
