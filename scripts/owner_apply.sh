@@ -376,7 +376,12 @@ fi
 proven() { say "ok $*"; }
 not_yet() { say "NOT YET $*"; FAILED=$((FAILED + 1)); }
 rule_ok() { # project, rule
-  g org-policies describe "$2" --project="$1" --effective --format=json >"$WORK/rule.json" || return 1
+  UNREAD=1 # a read that fails says nothing about the rule
+  # Counted against the Security project: gcloud would otherwise count it against the project asked about, and
+  # Google refuses that where the organisation rules service is off.
+  g org-policies describe "$2" --project="$1" --billing-project="$PROJECT" --effective --format=json \
+    >"$WORK/rule.json" || return 1
+  UNREAD=""
   py 'import json,sys
 rules = json.load(sys.stdin).get("spec", {}).get("rules", [])
 if sys.argv[1] == "gcp.resourceLocations":
@@ -395,7 +400,11 @@ DEADLINE=$((SECONDS + WAIT)) # one shared wait: the rules all spread at the same
 for project in $PROJECTS; do
   for rule in iam.disableServiceAccountKeyCreation storage.publicAccessPrevention gcp.resourceLocations; do
     if wait_until rule_ok "$project" "$rule"; then proven "$project enforces $rule"
-    else not_yet "$project does not show $rule as enforced"; fi
+    elif [ -z "$UNREAD" ]; then not_yet "$project does not show $rule as enforced"
+    else
+      not_yet "could not read $rule on $project"
+      scrub "$WORK/gcloud.err"
+    fi
   done
 done
 

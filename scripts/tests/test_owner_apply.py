@@ -155,11 +155,16 @@ if line.startswith("org-policies list"):
     out([{"constraint": "constraints/iam.disableServiceAccountKeyCreation"},
          {"name": "folders/222222222222/policies/gcp.resourceLocations"}])
 if line.startswith("org-policies describe"):
+    # Without this, gcloud counts the call against the project it asks about, where the service may be off.
+    if "--billing-project=security-519219" not in args:
+        fail("ERROR: SERVICE_DISABLED: orgpolicy.googleapis.com is off in the project the call is counted against")
+    if option("--project") == scenario["unreadable"]:
+        fail("ERROR: PERMISSION_DENIED for %s with %s" % (scenario["email"], scenario["token"]))
     if args[2] == "gcp.resourceLocations":
         out({"spec": {"rules": [{"values": {"allowedValues": scenario["locations"]}}]}})
     out({"spec": {"rules": [{"enforce": True}]}})
 if line.startswith("projects list"):
-    out("security-519219\ntest-519219")
+    out("production-519219\nsecurity-519219\ntest-519219")
 if line.startswith("storage ls"):
     if "/settings/" in args[2]:
         if scenario["settings_error"]:
@@ -177,7 +182,7 @@ DEFAULTS = {
     "bucket_owner": "", "held": [], "remove_fails": False, "settings_error": False, "removes": [], "terraform_version": "1.13.5",
     "sha": "0" * 64, "plan_exit": 2, "plan_refused": False, "apply_fails": False, "outside": "refused",
     "locations": ["in:me-west1-locations"], "log_arrived": True,
-    "stored": 'security_contact_email = "%s"\nnotification_email = "%s"\n' % (ALERTS, ALERTS), "interrupt": "",
+    "stored": 'security_contact_email = "%s"\nnotification_email = "%s"\n' % (ALERTS, ALERTS), "interrupt": "", "unreadable": "",
     "missing": [], "no_answer": False, "apply_detail": "",
 }
 
@@ -544,6 +549,15 @@ class Run(unittest.TestCase):
         output = self.run_script(outside="broken")
         self.assertEqual(self.code, 1)
         self.assertIn("NOT YET could not check", output)
+
+    def test_unreadable_rule_is_not_called_unenforced(self):
+        output = self.run_script(unreadable="production-519219")
+        self.assertEqual(self.code, 1)
+        line = "NOT YET could not read gcp.resourceLocations on production-519219"
+        self.assertEqual(output.count(line), 1)
+        self.assertIn("PERMISSION_DENIED for [address hidden] with [token hidden]", output)
+        self.assertNotIn("does not show", output)
+        self.assertIn("ok test-519219 enforces gcp.resourceLocations", output)
 
     def test_wrong_location_and_no_log_yet(self):
         output = self.run_script(locations=["in:me-west1-locations", "in:eu-locations"], log_arrived=False)

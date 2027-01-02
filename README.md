@@ -37,14 +37,22 @@ The signing key and the encryption keys have `prevent_destroy`, so `terraform de
 2. **Plan.** The same run plans `envs/test` with a read-only identity and `scripts/plan_check.py` checks the plan
    against the hard rules. A pull request from a fork gets the tests only, so read it before trusting it.
 3. **Merge.** The owner reviews and merges into `main`.
-4. **Change window.** The owner opens one with their own sign-in, for the one role this change needs. It closes by
+4. **Change window.** The owner opens one with their own sign-in, for only what this change needs. It closes by
    itself after an hour. Owner, editor, key administration, log settings and roles that change who has access are
-   never given to the pipeline; the owner makes such a change with their own sign-in. For an alert, for example:
+   never given to the pipeline; the owner makes such a change with their own sign-in. For an alert it takes two
+   rights, because a log alert also has a matching rule in Logging. The ready-made role for that can also change
+   log routes, so a role with just the five permissions for the rules is made once per project:
 
-       gcloud projects add-iam-policy-binding PROJECT --format=none \
-         --member=serviceAccount:tb-applier@PROJECT.iam.gserviceaccount.com \
-         --role=roles/monitoring.alertPolicyEditor \
-         --condition="title=tb-window,expression=request.time < timestamp('2027-01-05T14:00:00Z')"
+       gcloud iam roles create tbAlertRules --project=PROJECT --title="tb alert rules" --stage=GA --format=none \
+         --permissions=logging.notificationRules.create,logging.notificationRules.delete,logging.notificationRules.get,logging.notificationRules.list,logging.notificationRules.update
+
+   Then, each time:
+
+       for role in roles/monitoring.alertPolicyEditor projects/PROJECT/roles/tbAlertRules; do
+         gcloud projects add-iam-policy-binding PROJECT --format=none \
+           --member=serviceAccount:tb-applier@PROJECT.iam.gserviceaccount.com --role="$role" \
+           --condition="title=tb-window,expression=request.time < timestamp('2027-01-05T14:00:00Z')"
+       done
 5. **Apply.** `tb-apply.yml` plans again, checks that plan and applies exactly that plan. If it ran before the
    window was open, run it again from the Actions tab.
 
