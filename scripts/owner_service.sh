@@ -4,7 +4,8 @@
 # private registry. Safe to run again at any point.
 #   bash scripts/owner_service.sh [path to the package zip]      (without one: the newest ~/template-base-v*.zip)
 # It never prints an e-mail address, a token, a licence key or attribute values, because the owner pastes the output
-# to us.
+# to us. One exception: when a plan or an apply fails, Terraform's error text is shown, with addresses, tokens, keys, the
+# client id and the home folder hidden. It may quote other values, so it belongs in a private chat only.
 # Must also work with macOS's old bash 3.2: no arrays, no ${x,,}, no mapfile.
 set +x # a traced run would print the token
 set -euo pipefail
@@ -33,11 +34,13 @@ ZIP="" PKG="" VERSION="" FAILED=0 FINISHED=0
 
 say() { printf '%s\n' "$*"; }
 # Error text can quote who is signed in, and a home folder is often named after them.
-scrub() {
-  tail -n 15 "$1" | sed -E -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/[address hidden]/g' \
+hide() {
+  sed -E -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/[address hidden]/g' \
+    -e 's/[A-Za-z0-9._+-]+%40[A-Za-z0-9.-]+/[address hidden]/g' \
     -e 's/ya29\.[A-Za-z0-9._-]+/[token hidden]/g' -e 's/tbk_[A-Za-z0-9_-]+/[key hidden]/g' \
     -e 's/[0-9]+-[0-9a-z]+\.apps\.googleusercontent\.com/[client id hidden]/g' -e "s|${HOME:-/nonexistent}|~|g"
 }
+scrub() { tail -n 15 "$1" | hide; }
 die() { say "STOPPED: $*"; say "Copy everything above and paste it in the chat."; exit 1; }
 die_google() { [ ! -s "$WORK/gcloud.err" ] || scrub "$WORK/gcloud.err"; die "$@"; }
 die_log() { local log=$1; shift; scrub "$log"; die "$@"; }
@@ -46,12 +49,19 @@ not_yet() { say "NOT YET $*"; FAILED=$((FAILED + 1)); }
 py() { python3 -I -c "$@"; }
 # Every Google call names the account, so a changed default cannot switch identity halfway.
 g() { gcloud "$@" --account="$ACCOUNT" 2>"$WORK/gcloud.err"; }
+# Keys typed ahead must never become part of an answer, or answer a question that nobody has read yet.
+forget_typed() {
+  [ ! -t 0 ] || python3 -I -c 'import sys, termios; termios.tcflush(sys.stdin, termios.TCIFLUSH)' 2>/dev/null || true
+}
 ask() { # only the whole word yes goes on; anything else, or no keyboard, is a no
   local answer=""
+  forget_typed
   printf '%s ' "$1"
   read -r answer || answer=""
   say ""
-  [ "$answer" = yes ]
+  [ "$answer" != yes ] || return 0
+  say "Only the word yes goes on, and that answer was not it."
+  return 1
 }
 wait_until() { # repeat a check until it succeeds or DEADLINE has passed
   while true; do
@@ -333,6 +343,7 @@ adding=""
 case "$answer" in *writer*) adding=1 ;; esac
 if [[ $answer == *ask* ]]; then
   say "The sign-in page can offer \"Continue with Google\" once there is a Google client (see the README)."
+  forget_typed
   printf 'Paste its client id, or press Enter for licence keys only (what you paste is not shown): '
   client=""
   read -rs client || client=""
@@ -438,8 +449,48 @@ fresh_token() {
   export GOOGLE_OAUTH_ACCESS_TOKEN
 }
 tf() { "$TF" -chdir=envs/test "$@"; }
+# What failed, for the owner's private chat: the short lines that are safe anywhere, then each error's own text. It is
+# hidden first and cut after, so that a cut cannot leave half an address behind.
+explain() { # Terraform's json log
+  python3 scripts/tf_log.py "$1"
+  say "The errors in full:"
+  py 'import json,sys
+found = []
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    try:
+        event = json.loads(line)
+        error = event["diagnostic"]
+        if event["type"] != "diagnostic" or error["severity"] != "error":
+            continue
+        text = "%s: %s" % (error.get("summary", ""), error.get("detail", ""))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        continue
+    text = " ".join("".join(c if " " <= c <= "~" else " " for c in text).split())
+    if text not in found:
+        found.append(text)
+for text in found[:5]:
+    print("  " + text)
+if len(found) > 5:
+    print("  and %d more" % (len(found) - 5))
+if not found:
+    print("  Terraform gave no error text")' "$1" | hide | cut -c1-600 || true
+}
+# A plan changes nothing, and one that failed on a passing fault works a moment later. An apply is never repeated.
 plan() { # file to save it in; the exit code is Terraform's: 0 nothing to change, 2 changes
-  tf plan -input=false -lock-timeout=5m -detailed-exitcode -json -out="$1" >"$1.jsonl" 2>&1
+  local try=1 code
+  while true; do
+    code=0
+    tf plan -input=false -lock-timeout=5m -detailed-exitcode -json -out="$1" >"$1.jsonl" 2>&1 || code=$?
+    case "$code" in 0 | 2) return "$code" ;; esac
+    [ "$try" -lt 3 ] || break
+    try=$((try + 1))
+    python3 scripts/tf_log.py "$1.jsonl"
+    say "The plan did not finish; trying again in $PAUSE seconds (try $try of 3)..."
+    sleep "$PAUSE"
+    fresh_token
+  done
+  explain "$1.jsonl"
+  return "$code"
 }
 fresh_token
 tf init -input=false -lockfile=readonly -backend-config="bucket=$STATE_BUCKET" -backend-config="prefix=platform" \
@@ -449,7 +500,6 @@ say "Planning (nothing is changed by this)..."
 code=0
 plan "$WORK/tfplan" || code=$?
 if [ "$code" != 0 ] && [ "$code" != 2 ]; then
-  python3 scripts/tf_log.py "$WORK/tfplan.jsonl"
   die "the plan failed; nothing was changed by Terraform. Run this script again in a few minutes"
 fi
 tf show -json "$WORK/tfplan" >"$WORK/plan.json" 2>/dev/null || die "could not read the plan"
@@ -463,7 +513,7 @@ if [ "$code" = 2 ]; then
   fresh_token
   say "Applying (this can take several minutes)..."
   if ! tf apply -input=false -lock-timeout=5m -json "$WORK/tfplan" >"$WORK/apply.jsonl" 2>&1; then
-    python3 scripts/tf_log.py "$WORK/apply.jsonl"
+    explain "$WORK/apply.jsonl"
     die "the apply did not finish. Run this script again: it continues where it stopped"
   fi
   say "ok applied"

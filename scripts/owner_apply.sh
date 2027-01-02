@@ -26,12 +26,20 @@ die_google() { [ ! -s "$WORK/gcloud.err" ] || scrub "$WORK/gcloud.err"; die "$@"
 py() { python3 -I -c "$@"; }
 # Every Google call names the account, so a changed default cannot switch identity halfway.
 g() { gcloud "$@" --account="$ACCOUNT" 2>"$WORK/gcloud.err"; }
+# Keys typed ahead must never become part of an answer, or answer a question that nobody has read yet.
+forget_typed() {
+  [ ! -t 0 ] || python3 -I -c 'import sys, termios; termios.tcflush(sys.stdin, termios.TCIFLUSH)' 2>/dev/null || true
+}
 ask() { # only the whole word yes goes on; anything else, or no keyboard, is a no
   local answer=""
+  forget_typed
   printf '%s ' "$1"
   read -r answer || answer=""
   say ""
-  [ "$answer" = yes ]
+  [ "$answer" != yes ] || return 0
+  # A plain "no" is an answer one of the questions offers, so it needs no explaining.
+  [ "$answer" = no ] || say "Only the word yes goes on, and that answer was not it."
+  return 1
 }
 wait_until() { # repeat a check until it succeeds or DEADLINE has passed
   while true; do
@@ -289,6 +297,7 @@ else
     && ask "Send security alerts to the address you are signed in with? Type yes, or no to give another:"; then
     address=$ACCOUNT
   else
+    forget_typed
     printf 'Which e-mail address should receive the alerts? (what you type is not shown) '
     read -rs address || address=""
     say ""
