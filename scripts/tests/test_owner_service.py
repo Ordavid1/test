@@ -66,6 +66,16 @@ def kept(file, default):
 def keep(file, value):
     (box / file).write_text(json.dumps(value))
 
+def broken():  # Terraform failing, with an error text that quotes what must not reach the screen
+    detail = "\n".join([
+        'Get "https://example.invalid/v1?user=%s": write: broken pipe' % scenario["email"].replace("@", "%40"),
+        "signed in as %s with %s" % (scenario["email"], scenario["token"]),
+        "key %s client %s file %s/x" % (scenario["key"], scenario["client"], os.environ["HOME"]),
+        "x " * 400 + "the-far-end"])
+    print(json.dumps({"type": "diagnostic", "diagnostic": {
+        "severity": "error", "summary": "Error when reading or editing KMSKeyRing", "detail": detail}}))
+    sys.exit(1)
+
 def install(target, source):
     target.write_text((box / "bin" / source).read_text())
     target.chmod(0o755)
@@ -171,8 +181,11 @@ if name.startswith("terraform"):
     if words[0] == "plan":
         Path(option("-out")).write_text("the plan")
         print(json.dumps({"type": "planned_change", "value": scenario["secret"]}))
-        if scenario["plan_fails"]:
-            sys.exit(1)
+        tries = kept("plans.json", 0) + 1
+        keep("plans.json", tries)
+        if (scenario["plan_fails"] or tries <= scenario["plan_failures"]
+                or (scenario["after_plan_fails"] and (box / "applied").exists())):
+            broken()
         sys.exit(2 if not (box / "applied").exists() else 0)
     if words[0] == "show":
         member = "allUsers" if scenario["plan_refused"] else "user:" + scenario["email"]
@@ -192,9 +205,7 @@ if name.startswith("terraform"):
             os.killpg(0, getattr(signal, scenario["interrupt"]))
             time.sleep(5)
         if scenario["apply_fails"]:
-            print(json.dumps({"type": "diagnostic", "diagnostic": {
-                "severity": "error", "summary": "Error creating policy: " + scenario["secret"]}}))
-            sys.exit(1)
+            broken()
         (box / "applied").write_text("yes")
         out("{}")
     if words[0] == "output":
@@ -280,7 +291,7 @@ DEFAULTS = {
     "apply_fails": False, "deploy_fails": False, "not_ready": False, "apply_would_revert": False,
     "admin_refused": False, "address_taken": False, "remove_fails": False, "missing": [], "no_answer": False,
     "terraform_version": "1.13.5", "sha": "0" * 64, "interrupt": "", "pinned": False, "stays_pinned": False,
-    "context_host": "",
+    "context_host": "", "client": CLIENT, "plan_failures": 0, "after_plan_fails": False,
 }
 # Client id (hidden), then: go on, apply, put online.
 ANSWERS = "\nyes\nyes\nyes\n"
@@ -328,7 +339,7 @@ class Run(unittest.TestCase):
             (tools / name).write_text(source.replace('if name == "pip":', 'if name in ("pip", "pip.stub"):'))
             (tools / name).chmod(0o755)
         (box / "scenario.json").write_text(json.dumps({**DEFAULTS, **changes}))
-        for stale in ("calls.jsonl", "engines.json", "routed"):
+        for stale in ("calls.jsonl", "engines.json", "routed", "plans.json"):
             (box / stale).unlink(missing_ok=True)
         environment = {"PATH": f"{tools}:/usr/bin:/bin", "TB_BOX": str(box), "TB_WAIT_SECONDS": "0",
                        "TMPDIR": str(box / "tmp"), "HOME": str(self.home), "TF_LOG": "trace",
@@ -746,10 +757,45 @@ class Run(unittest.TestCase):
         self.assertEqual(self.terraform("apply"), [])
         self.assertEqual(self.lines("run services update"), [])
 
+    def assert_detail_shown(self, output):
+        # run_script has already checked that the address, token, key, client id and home folder are not there.
+        self.assertIn("The errors in full:", output)
+        self.assertIn("write: broken pipe", output)
+        for words in ("[address hidden]", "[token hidden]", "[key hidden]", "[client id hidden]", "file ~/x"):
+            self.assertIn(words, output)
+        self.assertNotIn("%40", output)
+        self.assertNotIn("the-far-end", output, "the text is not bounded")
+
+    def test_a_plan_that_fails_once_is_tried_again(self):
+        output = self.run_script(plan_failures=1)
+        self.assertEqual(self.code, 0, output)
+        self.assertIn("trying again in 1 seconds (try 2 of 3)", output)
+        self.assertNotIn("The errors in full:", output)
+        self.assertEqual(len(self.terraform("plan")), 3)  # failed, worked, and the one after the deploy
+        self.assertEqual(len(self.terraform("apply")), 1)
+
+    def test_a_plan_that_keeps_failing_shows_why(self):
+        output = self.run_script(plan_fails=True)
+        self.assertEqual(self.code, 1)
+        self.assertEqual(len(self.terraform("plan")), 3)
+        self.assertEqual(self.terraform("apply"), [])
+        self.assertIn("the plan failed", output)
+        self.assert_detail_shown(output)
+
+    def test_the_plan_after_the_deploy_is_tried_again_and_explained(self):
+        output = self.run_script(after_plan_fails=True)
+        self.assertEqual(self.code, 1)
+        self.assertEqual(len(self.terraform("plan")), 4)
+        self.assertEqual(len(self.terraform("apply")), 1)
+        self.assertIn("NOT YET could not show that a later Terraform apply keeps this version", output)
+        self.assert_detail_shown(output)
+
     def test_apply_fails(self):
         output = self.run_script(apply_fails=True)
-        self.assertIn("error: Error creating policy", output)
+        self.assertIn("error: Error when reading or editing KMSKeyRing", output)
+        self.assert_detail_shown(output)
         self.assertIn("Run this script again", output)
+        self.assertEqual(len(self.terraform("apply")), 1, "an apply is never repeated")
         self.assertEqual(self.lines("run services update"), [])
 
     def test_deploy_fails(self):
