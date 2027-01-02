@@ -6,11 +6,14 @@ No Google access and no Docker.
 
 import json
 import os
+import pty
 import re
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -302,6 +305,39 @@ PACKAGE = {
 }
 
 
+def run_on_terminal(command, typed, **options):
+    """Run with a real terminal as the keyboard. `typed` is a list of (words on screen, keys then typed); the first
+    entry may have no words, for keys typed before the script has asked anything. Returns the exit code and output."""
+    master, slave = pty.openpty()
+    steps, seen, shown = list(typed), b"", 0
+    try:
+        if steps and not steps[0][0]:
+            os.write(master, steps.pop(0)[1].encode())
+        done = subprocess.Popen(command, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                start_new_session=True, **options)
+        deadline = time.monotonic() + 60
+        try:
+            while True:
+                if not select.select([done.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+                    raise AssertionError("the script hangs after: " + seen.decode(errors="replace"))
+                chunk = os.read(done.stdout.fileno(), 4096)
+                if not chunk:
+                    break
+                seen += chunk
+                while steps and steps[0][0].encode() in seen[shown:]:
+                    words, keys = steps.pop(0)
+                    shown = seen.index(words.encode(), shown) + len(words)
+                    os.write(master, keys.encode())
+            return done.wait(timeout=10), seen.decode(errors="replace")
+        finally:
+            done.kill()
+            done.wait()
+            done.stdout.close()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
 class Run(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -327,7 +363,7 @@ class Run(unittest.TestCase):
                 entry.external_attr = 0o120777 << 16
                 package.writestr(entry, "/etc/passwd")
 
-    def run_script(self, answers=ANSWERS, arguments=(), **changes):
+    def run_script(self, answers=ANSWERS, arguments=(), terminal=None, **changes):
         box = self.box
         tools = box / "bin"
         source = f"#!{sys.executable}\n{STUB}"
@@ -345,11 +381,13 @@ class Run(unittest.TestCase):
                        "TMPDIR": str(box / "tmp"), "HOME": str(self.home), "TF_LOG": "trace",
                        "TF_VAR_waf_preview": "false", "TF_CLI_ARGS_show": "-no-color",
                        "GOOGLE_APPLICATION_CREDENTIALS": "/somebody/else.key", **changes.pop("environment", {})}
-        done = subprocess.run(
-            [os.environ.get("TB_TEST_BASH", "bash"), str(self.repo / "scripts" / "owner_service.sh"), *arguments],
-            input=answers, env=environment, capture_output=True, text=True, timeout=60, start_new_session=True,
-            cwd=self.home)
-        self.code, self.output = done.returncode, done.stdout + done.stderr
+        command = [os.environ.get("TB_TEST_BASH", "bash"), str(self.repo / "scripts" / "owner_service.sh"), *arguments]
+        if terminal is None:
+            done = subprocess.run(command, input=answers, env=environment, capture_output=True, text=True, timeout=60,
+                                  start_new_session=True, cwd=self.home)
+            self.code, self.output = done.returncode, done.stdout + done.stderr
+        else:
+            self.code, self.output = run_on_terminal(command, terminal, env=environment, cwd=self.home)
         log = box / "calls.jsonl"
         self.calls = [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
         # Whatever happens: nothing secret or personal on screen, no token or key on a command line, and the private
@@ -756,6 +794,23 @@ class Run(unittest.TestCase):
         self.assertIn("public-access", output)
         self.assertEqual(self.terraform("apply"), [])
         self.assertEqual(self.lines("run services update"), [])
+
+    def test_keys_typed_ahead_are_never_an_answer(self):
+        # A stray key before the first question; then, with the client id, a yes and another stray key for the
+        # questions that are not on the screen yet.
+        output = self.run_script(terminal=[("", "]"), ("Paste its client id", "\nyes\n]"),
+                                           ("Type yes to go on:", "yes\n"),
+                                           ("Type yes to make exactly these changes:", "yes\n"),
+                                           ("online:", "yes\n")])
+        self.assertEqual(self.code, 0, output)
+        self.assertEqual(len(self.terraform("apply")), 1)
+        self.assertNotIn("that answer was not it", output)
+
+    def test_only_the_word_yes_goes_on(self):
+        for answer in ("]yes", "y", "no"):
+            output = self.run_script(answers=f"\n{answer}\n")
+            self.assertIn("Only the word yes goes on", output)
+            self.assert_no_change()
 
     def assert_detail_shown(self, output):
         # run_script has already checked that the address, token, key, client id and home folder are not there.

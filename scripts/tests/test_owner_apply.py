@@ -5,10 +5,13 @@
 
 import json
 import os
+import pty
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -182,8 +185,41 @@ DEFAULTS = {
 }
 
 
+def run_on_terminal(command, typed, **options):
+    """Run with a real terminal as the keyboard. `typed` is a list of (words on screen, keys then typed); the first
+    entry may have no words, for keys typed before the script has asked anything. Returns the exit code and output."""
+    master, slave = pty.openpty()
+    steps, seen, shown = list(typed), b"", 0
+    try:
+        if steps and not steps[0][0]:
+            os.write(master, steps.pop(0)[1].encode())
+        done = subprocess.Popen(command, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                start_new_session=True, **options)
+        deadline = time.monotonic() + 60
+        try:
+            while True:
+                if not select.select([done.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+                    raise AssertionError("the script hangs after: " + seen.decode(errors="replace"))
+                chunk = os.read(done.stdout.fileno(), 4096)
+                if not chunk:
+                    break
+                seen += chunk
+                while steps and steps[0][0].encode() in seen[shown:]:
+                    words, keys = steps.pop(0)
+                    shown = seen.index(words.encode(), shown) + len(words)
+                    os.write(master, keys.encode())
+            return done.wait(timeout=10), seen.decode(errors="replace")
+        finally:
+            done.kill()
+            done.wait()
+            done.stdout.close()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
 class Run(unittest.TestCase):
-    def run_script(self, answers="yes\nyes\nyes\n", arguments=(), **changes):
+    def run_script(self, answers="yes\nyes\nyes\n", arguments=(), terminal=None, **changes):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         box = self.box = Path(folder.name)
@@ -209,10 +245,13 @@ class Run(unittest.TestCase):
         environment = {"PATH": f"{tools}:/usr/bin:/bin", "TB_BOX": str(box), "TB_WAIT_SECONDS": "0",
                        "TMPDIR": str(temporary), "HOME": str(box), "TF_LOG": "trace",
                        "TF_VAR_lock_log_bucket": "false", "TF_CLI_ARGS_show": "-no-color"}
-        done = subprocess.run([os.environ.get("TB_TEST_BASH", "bash"), str(repo / "scripts" / "owner_apply.sh"), *arguments], input=answers,
-                              env=environment, capture_output=True, text=True, timeout=60,
-                              start_new_session=True)
-        self.code, self.output = done.returncode, done.stdout + done.stderr
+        command = [os.environ.get("TB_TEST_BASH", "bash"), str(repo / "scripts" / "owner_apply.sh"), *arguments]
+        if terminal is None:
+            done = subprocess.run(command, input=answers, env=environment, capture_output=True, text=True, timeout=60,
+                                  start_new_session=True)
+            self.code, self.output = done.returncode, done.stdout + done.stderr
+        else:
+            self.code, self.output = run_on_terminal(command, terminal, env=environment)
         log = box / "calls.jsonl"
         self.calls = [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
         # Whatever happens: nothing secret on screen or on a command line, and the private folder is gone.
@@ -474,6 +513,20 @@ class Run(unittest.TestCase):
         order = [" ".join(c["args"]) for c in self.calls]
         self.assertLess(order.index(upload), next(i for i, x in enumerate(order) if " plan " in x))
         self.assert_test_bucket_not_read()
+
+    def test_keys_typed_ahead_are_never_an_answer(self):
+        # Stray keys before each question, and answers typed for questions that are not on the screen yet.
+        output = self.run_script(stored=None, terminal=[
+            ("", "]"), ("Type yes to go on:", "yes\nno\n]"), ("or no to give another:", "no\n]" ),
+            ("Which e-mail address", ALERTS + "\nyes\n]"), ("Type yes to make exactly these changes:", "yes\n")])
+        self.assertEqual(self.code, 0, output)
+        self.assertEqual(len(self.terraform("apply")), 1)
+        self.assertNotIn("that answer was not it", output)
+
+    def test_an_answer_that_is_not_yes_says_so(self):
+        output = self.run_script(answers="]yes\n")
+        self.assertIn("Only the word yes goes on", output)
+        self.assert_no_change()
 
     def test_another_address_is_typed(self):
         output = self.run_script(answers=f"yes\nno\n{ALERTS}\nyes\n", stored=None)

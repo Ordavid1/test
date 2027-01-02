@@ -49,12 +49,19 @@ not_yet() { say "NOT YET $*"; FAILED=$((FAILED + 1)); }
 py() { python3 -I -c "$@"; }
 # Every Google call names the account, so a changed default cannot switch identity halfway.
 g() { gcloud "$@" --account="$ACCOUNT" 2>"$WORK/gcloud.err"; }
+# Keys typed ahead must never become part of an answer, or answer a question that nobody has read yet.
+forget_typed() {
+  [ ! -t 0 ] || python3 -I -c 'import sys, termios; termios.tcflush(sys.stdin, termios.TCIFLUSH)' 2>/dev/null || true
+}
 ask() { # only the whole word yes goes on; anything else, or no keyboard, is a no
   local answer=""
+  forget_typed
   printf '%s ' "$1"
   read -r answer || answer=""
   say ""
-  [ "$answer" = yes ]
+  [ "$answer" != yes ] || return 0
+  say "Only the word yes goes on, and that answer was not it."
+  return 1
 }
 wait_until() { # repeat a check until it succeeds or DEADLINE has passed
   while true; do
@@ -336,6 +343,7 @@ adding=""
 case "$answer" in *writer*) adding=1 ;; esac
 if [[ $answer == *ask* ]]; then
   say "The sign-in page can offer \"Continue with Google\" once there is a Google client (see the README)."
+  forget_typed
   printf 'Paste its client id, or press Enter for licence keys only (what you paste is not shown): '
   client=""
   read -rs client || client=""
