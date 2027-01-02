@@ -100,7 +100,13 @@ variable "waf_sensitivity" {
 }
 
 variable "waf_preview" {
-  description = "True records what would be blocked without blocking. Use for the first days of a new app, then switch off."
+  description = "True makes the web attack rules record what they would block without blocking. Use for the first days of a new app, then switch off. The flood limit is not affected."
+  type        = bool
+  default     = false
+}
+
+variable "rate_limit_preview" {
+  description = "True makes the per-address flood limit only record too. Leave it off unless the limit itself turns real users away."
   type        = bool
   default     = false
 }

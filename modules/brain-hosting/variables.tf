@@ -131,6 +131,39 @@ variable "records_soft_delete_days" {
   }
 }
 
+variable "google_client_id" {
+  description = "The id of the OAuth client that puts 'Continue with Google' on the sign-in page. Left empty, people sign in with their licence key only. It is an id, not a secret, and the client's secret is not used."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.google_client_id == "" || can(regex("^[0-9A-Za-z_-]+\\.apps\\.googleusercontent\\.com$", var.google_client_id))
+    error_message = "Written NUMBER-LETTERS.apps.googleusercontent.com, or left empty. A client's secret never goes here."
+  }
+}
+
+variable "free_accounts" {
+  description = "Whether anyone who signs in with Google gets a free account. Off unless it is switched on, because it opens the service to everybody."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.free_accounts || var.google_client_id != ""
+    error_message = "A free account is a Google account, so free_accounts needs google_client_id."
+  }
+}
+
+variable "service_name" {
+  description = "What the sign-in page calls the service. Left empty, it says 'the design service'."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = length(var.service_name) <= 60
+    error_message = "At most 60 characters."
+  }
+}
+
 variable "labels" {
   description = "Labels put on the key and on both buckets."
   type        = map(string)

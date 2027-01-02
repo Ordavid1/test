@@ -55,8 +55,8 @@ run "test_environment_plans" {
     error_message = "Bucket names follow the project id."
   }
   assert {
-    condition     = output.dns_records_to_add == null && length(output.org_policies) == 0
-    error_message = "Front door and guardrails start off."
+    condition     = output.dns_records_to_add.site.name == "design-test.orda-studio.dev" && length(output.org_policies) == 0
+    error_message = "The front door is on for the Test address; guardrails are off."
   }
   assert {
     condition     = output.planner_service_account == "tb-planner@example.iam.gserviceaccount.com" && output.deployer_service_account == "tb-deployer@example.iam.gserviceaccount.com" && output.applier_service_account == "tb-applier@example.iam.gserviceaccount.com"

@@ -27,7 +27,8 @@ being unavailable until then.
 | `rate_limit_per_minute` | no, default `600` | Requests per minute allowed from one address before further requests are refused. |
 | `waf_rule_sets` | no, has a default | Preconfigured web firewall rule sets to enforce. |
 | `waf_sensitivity` | no, default `1` | 1 blocks only clear attacks. Higher values block more and raise more false alarms. |
-| `waf_preview` | no, default `false` | True records what would be blocked without blocking. Use for the first days of a new app, then switch off. |
+| `waf_preview` | no, default `false` | True makes the web attack rules record what they would block without blocking. Use for the first days of a new app, then switch off. The flood limit is not affected. |
+| `rate_limit_preview` | no, default `false` | True makes the per-address flood limit only record too. Leave it off unless the limit itself turns real users away. |
 
 ## Outputs
 
@@ -48,6 +49,8 @@ Run with `terraform test` against a mocked provider, so no cloud account is need
 - `refuses_weak_ciphers` (refuses a configuration)
 - `refuses_a_region_outside_the_home_regions` (refuses a configuration)
 - `the_attack_rules_are_read_before_the_rate_limit` (checks a configuration)
+- `the_attack_rules_can_watch_while_the_flood_limit_stays_on` (checks a configuration)
+- `the_flood_limit_can_be_put_on_watch_by_itself` (checks a configuration)
 - `the_certificate_names_follow_the_domain` (checks a configuration)
 - `neither_entry_is_built_without_the_proxy_subnet` (refuses a configuration)
 

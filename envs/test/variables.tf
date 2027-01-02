@@ -41,6 +41,25 @@ variable "domain" {
   default     = null
 }
 
+variable "waf_preview" {
+  description = "True makes the front door's web attack rules only record what they would block. The flood limit still blocks."
+  type        = bool
+  default     = false
+}
+
+# The next two are not in the repository: scripts/owner_service.sh keeps them in owner.auto.tfvars.
+variable "google_client_id" {
+  description = "The id of the Google client behind the sign-in page's Google button. Empty means licence keys only."
+  type        = string
+  default     = ""
+}
+
+variable "licence_record_writers" {
+  description = "Who issues, changes and suspends licences, keyed by a short name: people or a group."
+  type        = map(string)
+  default     = {}
+}
+
 variable "github_repository" {
   description = "owner/name of the repository whose pipeline may deploy. Null builds no pipeline sign-in."
   type        = string
